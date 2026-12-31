@@ -1,5 +1,5 @@
 # Sony XBR-65A8H (A8H OLED 2020, US; platform BRAVIA 4K UR3, device BRAVIA_UR3), Android TV 10
-# This owner's list: built-in streaming apps, voice search and casting stay. Not applied to the TV yet.
+# This owner's list: built-in streaming apps, voice search and casting stay. On the TV since 2026-12-31.
 # requires-device: BRAVIA_UR3
 #
 # Taken from examples/sony-bravia-4k-ur3/debloat.txt: its active lines without the assistant three, YouTube

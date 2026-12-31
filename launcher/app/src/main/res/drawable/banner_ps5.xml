@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Banner for a TV input's tile (config.xml, app_banners). PS5: white side panels with blue light, after the shape of the console. Original artwork. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="320dp" android:height="180dp" android:viewportWidth="320" android:viewportHeight="180">
+    <path android:pathData="M0,0H320V180H0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="0" android:startY="0" android:endX="0" android:endY="180"
+                android:startColor="#FF141821" android:endColor="#FF050609" />
+        </aapt:attr>
+    </path>
+    <path android:pathData="M58,-4C38,50 36,124 64,184"
+        android:strokeColor="#2E1E7BFF" android:strokeWidth="22" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M262,-4C282,50 284,124 256,184"
+        android:strokeColor="#2E1E7BFF" android:strokeWidth="22" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M58,-4C38,50 36,124 64,184"
+        android:strokeColor="#732F8CFF" android:strokeWidth="12" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M262,-4C282,50 284,124 256,184"
+        android:strokeColor="#732F8CFF" android:strokeWidth="12" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M0,0H58C38,50 36,124 64,180H0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="0" android:startY="0" android:endX="60" android:endY="180"
+                android:startColor="#FFFFFFFF" android:endColor="#FFC9D3E0" />
+        </aapt:attr>
+    </path>
+    <path android:pathData="M320,0H262C282,50 284,124 256,180H320Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="320" android:startY="0" android:endX="260" android:endY="180"
+                android:startColor="#FFFFFFFF" android:endColor="#FFC9D3E0" />
+        </aapt:attr>
+    </path>
+    <path android:pathData="M58,-4C38,50 36,124 64,184"
+        android:strokeColor="#FF7DB8FF" android:strokeWidth="3" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M262,-4C282,50 284,124 256,184"
+        android:strokeColor="#FF7DB8FF" android:strokeWidth="3" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M88,120V60H112a16,16 0 0 1 0,32H88M180,60H157a15,15 0 0 0 0,30H167a15,15 0 0 1 0,30H144M232,60H202V86H218a17,17 0 0 1 0,34H198"
+        android:strokeColor="#FFFFFFFF" android:strokeWidth="11" android:strokeLineCap="round" android:strokeLineJoin="round" />
+</vector>

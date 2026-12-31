@@ -1,12 +1,12 @@
 # Sony XBR-65A8H
 
 One owner's setup: the package list and the launcher settings for a 2020 Sony A8H OLED (Android TV 10).
-Voice search, casting, AirPlay, HomeKit and the streaming apps stay. **Not applied to the TV yet.**
+Voice search, casting, AirPlay, HomeKit and the streaming apps stay. On the TV since 2026-12-31.
 
 | File | What it is |
 |---|---|
 | [`debloat.txt`](debloat.txt) | 18 packages to turn off. It names its TV, so `tools/disable.sh` refuses any other. |
-| [`config.json`](config.json) | Launcher settings: Netflix, YouTube, Spotify and Jellyfin in the dock, Sony's Live TV app, the owner's whisky-lounge pictures changing every 10 minutes, and after 5 idle minutes a moving clock over the same pictures, darkened, against burn-in. |
+| [`config.json`](config.json) | Launcher settings: Netflix, YouTube, Spotify and Jellyfin in the dock with tiles for the PS5 (HDMI 4) and PS4 (HDMI 2), Sony's Live TV app, the owner's whisky-lounge pictures changing every minute, and after 5 idle minutes a moving clock over the same pictures, darkened, against burn-in. |
 | `wallpapers/` | The owner's twelve AI-generated pictures, 1920x1080, made for this room. |
 
 ## Set up the computer once
@@ -33,7 +33,10 @@ HOST_KEY_DIR="$HOME/.cleanyourtv/signing" tools/docker-build.sh
    casting and each streaming app, wait two minutes, restart, and check again.
 3. Wake the TV with the remote first: on a screensaver the launcher's start check can time out (nothing is changed then).
    `TV_HOST=<tv ip> SKIP_BUILD=1 launcher/build-and-install.sh`, then `TV_HOST=<tv ip> tools/theme.sh tv/xbr-65a8h`.
-4. Close ADB on the TV and confirm with `tools/venv/bin/python -I tools/adb-closed.py <tv ip>`.
+4. Make the same clock the TV's own screensaver, so it also runs over other apps:
+   `TV_HOST=<tv ip> tools/venv/bin/python -I tools/tv.py "settings put secure screensaver_components com.gathin.tvhome/.ClockDream"`.
+   Before, it was `com.google.android.backdrop/.Backdrop`. Settings, System, Screen saver, Start now shows it at once.
+5. Close ADB on the TV and confirm with `tools/venv/bin/python -I tools/adb-closed.py <tv ip>`.
 
 Every script ends with status 0 only when the TV confirmed the result. From `disable.sh` and `restore.sh`, 3 means
 "look at the messages": a safety check left something on, or an answer could not be read. Anything else is a failure.

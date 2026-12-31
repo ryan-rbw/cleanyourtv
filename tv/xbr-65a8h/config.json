@@ -5,6 +5,14 @@
     "com.spotify.tv.android",
     "org.jellyfin.androidtv"
   ],
+  "input_tiles": [
+    "com.sony.dtv.tvinput.external/.ExternalTvInputService/HW4=PS5",
+    "com.sony.dtv.tvinput.external/.ExternalTvInputService/HW2=PS4"
+  ],
+  "app_banners": [
+    "com.sony.dtv.tvinput.external/.ExternalTvInputService/HW4=banner_ps5",
+    "com.sony.dtv.tvinput.external/.ExternalTvInputService/HW2=banner_ps4"
+  ],
   "live_tv_package": "com.sony.dtv.tvx",
   "background_color": "#000000",
   "wallpaper": true,
@@ -12,7 +20,7 @@
   "clock_wallpaper": true,
   "clock_glow": false,
   "fill_dock": false,
-  "wallpaper_rotation_minutes": 10,
+  "wallpaper_rotation_minutes": 1,
   "wallpaper_order": "shuffle",
   "wallpaper_true_color": true,
   "clock_wallpaper_dim": 40,
