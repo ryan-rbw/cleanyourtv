@@ -930,6 +930,8 @@ def _run():
         status = pull(dev, args[1], args[2])
     elif args[0] == "--batch":
         # one shell command per stdin line, each run separately on the same connection.
+        # A reader that stops reading (`| head -1`) stops the printing, not the batch: half a list applied
+        # is a state nobody asked for.
         sent = 0
         for line in batch_lines:
             line = line.strip()
@@ -952,7 +954,7 @@ def _run():
             except OSError as e:
                 if not reader_gone(e):
                     raise
-                return stopped_reading()
+                stopped_reading()   # the rest prints to /dev/null
     else:
         line = " ".join(args)
         try:

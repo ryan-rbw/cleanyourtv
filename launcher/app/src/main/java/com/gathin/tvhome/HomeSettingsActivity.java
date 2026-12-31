@@ -1,7 +1,6 @@
 package com.gathin.tvhome;
 
 import android.app.Activity;
-import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.os.Bundle;
 import android.provider.Settings;
@@ -22,10 +21,9 @@ public class HomeSettingsActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         if (state != null) { left = true; return; }
-        try {
-            startActivity(new Intent(Settings.ACTION_HOME_SETTINGS));
+        if (SafeCalls.start(this, new Intent(Settings.ACTION_HOME_SETTINGS))) {
             Toast.makeText(this, R.string.home_settings_help, Toast.LENGTH_LONG).show();
-        } catch (ActivityNotFoundException | SecurityException unavailable) {
+        } else {
             Toast.makeText(this, R.string.not_available, Toast.LENGTH_LONG).show();
             finish();
         }

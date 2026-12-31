@@ -115,7 +115,7 @@ class TvInputGuardDumpsTest(unittest.TestCase):
     def disable(self, entry):
         result, sent = self.disable_with(entry, {"FAKE_BIN": str(self.bin),
                                                  "FAKE_DUMPS": str(self.dumps)})
-        self.assertEqual(result.returncode, 0, self.output(result))
+        home_guard.assert_status(self, result, sent)
         return " ".join(self.output(result).split()), sent
 
     def test_a_package_that_asks_for_nothing_passes_on_android_6_and_later(self):

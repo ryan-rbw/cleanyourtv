@@ -18,7 +18,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_drift_check import FAKE_TV  # noqa: E402
+from test_drift_check import FAKE_TV, seed_record  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 STOCK = "com.google.android.tvlauncher"
@@ -67,6 +67,7 @@ class SetupwraithWarningTest(unittest.TestCase):
 
     def run_fix(self, **tv_overrides):
         self.tv(**tv_overrides)
+        seed_record(self.home_dir, self.list_path)
         env = dict(os.environ, HOME=str(self.home_dir), FAKE_TV_STATE=str(self.state_path))
         env.pop("TV_HOST", None)
         env["TV_HOST"] = "192.168.1.50"

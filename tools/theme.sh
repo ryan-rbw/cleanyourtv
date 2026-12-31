@@ -209,7 +209,7 @@ stopped() {
 put_on() {   # put $1, after the optional command $2 in the same shell call
   local out
   out="$(tv "${2:+$2; }$(put "$1")")" || stopped "$1"
-  if printf '%s\n' "$out" | tr -d '\r' | grep -qxF "$NOT_WRITTEN $1"; then
+  if grep -qxF "$NOT_WRITTEN $1" <<< "${out//$'\r'/}"; then
     echo "The TV took neither the provider write nor the copy of $1." >&2
     stopped "$1"
   fi

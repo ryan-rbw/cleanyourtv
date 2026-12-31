@@ -44,6 +44,10 @@ if "--batch" in sys.argv[1:]:
     state["commands"] += [line.strip() for line in sys.stdin if line.strip()]
     with open(STATE_PATH, "w") as f:
         json.dump(state, f)
+else:
+    command = sys.argv[-1]
+    if "resolve-activity" in command:
+        print("com.google.android.tvlauncher/.MainActivity")   # the read-back: the restore took
 '''
 
 

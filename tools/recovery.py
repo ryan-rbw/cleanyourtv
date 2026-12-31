@@ -4,6 +4,10 @@
     recovery.py --save <debloat list>                read the TV and write the record
     recovery.py --commands <list> [stock launcher]   print a batch for tools/tv.py --batch that puts
                                                      the recorded states back
+    recovery.py --mark-restored <list>               after a verified restore: the next disable.sh run
+                                                     takes a fresh record
+    recovery.py --save-handover <launcher> <stock>   record the stock launcher and Home before
+                                                     launcher/build-and-install.sh replaces them
     recovery.py --help                               this text; needs no TV
 
 Both read the record for this TV and list, and the record is one file per TV and list named after
@@ -23,6 +27,13 @@ finding none at this address, names the records for the same list under the othe
 the batch that enables every listed package. A later run, and check.py --fix,
 only add the names the list gained since then, with their state before this list disabled them, and
 record a package that was absent then and is installed and enabled now as enabled.
+
+A record that was restored has done its work: the next disable.sh run sets it aside (renamed, never
+deleted) and records the TV afresh, so what the owner changed in between is not undone later.
+
+The launcher handover has a record of its own, one per TV. build-and-install.sh turns the stock
+launcher off, and a list applied after it finds that launcher "already disabled": without the handover
+record, restore left it off, and removing the new launcher then left the TV with no real Home.
 
 Exit codes: 2 is a run that never asked the TV anything - no TV_HOST, a checkout without tools/venv,
 or a TV that was not reached - and it prints tv.py's own sentence before it stops; 0 the record was
@@ -78,8 +89,13 @@ VERSION = 1
 # The TV middleware too: com.cltv.mal (a Haier H50H5F looped with it off, #1578), com.mediatek.tis, tv.service, tv.agent.
 # Protect the exact SDK sandbox package (#2557); the reported boot-failure cause is unconfirmed.
 # And com.android.location.fused: a TCL 43S5400A (V325) boot-looped into recovery with only it off (#2803).
-CORE_RE = re.compile(r"^(android|android\.ext\.(services|shared)|com\.(google\.)?android\.sdksandbox|com\.android\.location\.fused|com\.android\.systemui|com\.android\.shell|com\.android\.phone|com\.android\.settings|com\.android\.tv\.settings|com\.(google\.)?android\.(permissioncontroller|packageinstaller|ext\.services|ext\.shared|modulemetadata)|com\.google\.android\.overlay\.modules.*|com\.android\.providers\..*|com\.cltv\.mal|com\.mediatek\.(tis|tv\.service|tv\.agent))$")
+CORE_RE = re.compile(r"^(android|android\.ext\.(services|shared)|com\.(google\.)?android\.sdksandbox|com\.android\.location\.fused|com\.android\.systemui|com\.android\.shell|com\.android\.phone|com\.android\.settings|com\.android\.tv\.settings|com\.(google\.)?android\.(permissioncontroller|packageinstaller|ext\.services|ext\.shared|modulemetadata)|com\.(google\.)?android\.networkstack(\..*)?|com\.google\.android\.overlay\.modules.*|com\.android\.providers\..*|com\.cltv\.mal|com\.mediatek\.(tis|tv\.service|tv\.agent))$")
 CORE_OK = re.compile(r"^com\.android\.providers\.(calendar|contacts|userdictionary|blockednumber)$")
+
+
+def quoted_home(home):
+    """A Home component as one word for the TV's shell: an inner class has a `$` the shell would expand."""
+    return f"'{home}'" if "$" in home else home
 
 
 def core_packages(names):
@@ -129,6 +145,19 @@ def read_list(path):
     if not names:
         raise SystemExit(f"{path}: no package names in this list")
     return names
+
+
+def required_device(list_path):
+    """The ro.product.device a list names in its `# requires-device:` line, or None. disable.sh reads the
+    same line; a line that does not hold exactly one name stops the run."""
+    with open(list_path, encoding="utf-8-sig", errors="replace") as f:
+        named = re.findall(r"^[ \t]*#[ \t]*requires-device:[ \t]*(.*?)[ \t\r]*$", f.read(), re.M)
+    if not named:
+        return None
+    if len(named) != 1 or not re.fullmatch(r"[A-Za-z0-9_.-]+", named[0]):
+        raise SystemExit(f"refusing {list_path}: its requires-device line has to hold one "
+                         f"ro.product.device value.")
+    return named[0]
 
 
 def split_host_port(endpoint):
@@ -377,6 +406,125 @@ def write_record(path, record):
     os.replace(tmp, path)
 
 
+def handover_path(host):
+    """The launcher handover's record: one per TV, whatever lists were applied to it."""
+    tag = re.sub(r"[^A-Za-z0-9.-]", "_", lan_address(host) or host or "no-host")
+    return Path.home() / ".cleanyourtv" / f"handover-{tag}.json"
+
+
+def load_handover(host):
+    """The launcher handover's record for this TV, or None. It is replayed on the TV's shell, so a file
+    that is not exactly what save_handover() writes stops the run, as load_record() does."""
+    path = handover_path(host)
+    if not path.exists():
+        return None
+    try:
+        with open(path) as f:
+            record = json.load(f)
+    except (OSError, ValueError) as e:
+        raise SystemExit(f"{path}: not a usable handover record ({e}); move it aside deliberately.")
+
+    def matches(key, pattern):
+        return isinstance(record.get(key), str) and bool(pattern.fullmatch(record[key]))
+
+    if not (isinstance(record, dict) and record.get("version") == VERSION
+            and matches("launcher", PACKAGE_RE) and matches("stock", PACKAGE_RE)
+            and record.get("stock_state") in ("enabled", "disabled")
+            and (record.get("home") is None or matches("home", HOME_RE))):
+        raise SystemExit(f"{path}: not a usable handover record; move it aside deliberately.")
+    return record
+
+
+def save_handover(launcher, stock, host):
+    """Record the stock launcher and Home before launcher/build-and-install.sh replaces them.
+
+    The record from before the first handover wins for as long as the TV still shows its effect: a
+    reinstall finds Home on the new launcher, and a rerun after a failed one can find the stock
+    launcher off. Only a TV whose stock launcher is on, with Home elsewhere, is a new starting point.
+    """
+    for name in (launcher, stock):
+        if not PACKAGE_RE.fullmatch(name):
+            raise SystemExit(f"not a package name: {name!r}. Nothing was changed on the TV.")
+    if core_packages([stock]):
+        raise SystemExit(f"{stock} is a core Android package, not a stock launcher: without it the TV "
+                         "may not boot again (#884). Nothing was changed on the TV.")
+    previous = load_handover(host)
+    dev = reach()
+    try:
+        installed, disabled = query_packages(dev)
+        home = query_home(dev)
+    finally:
+        dev.close()
+    state = package_state(stock, installed, disabled)
+    if state == "absent":
+        raise SystemExit(f"{stock} is not installed on this TV, so it is not its stock launcher. "
+                         "Nothing was changed on the TV.")
+    ours = bool(home) and home.split("/", 1)[0] == launcher
+    path = handover_path(host)
+    if previous and previous["stock"] == stock and (ours or state == "disabled"):
+        print(f"keeping the handover record from {previous.get('created')}: {path}")
+        return 0
+    if ours or is_chooser(home) or not_a_launcher(home):
+        home = None   # nothing to put back by name: restore asks the TV for the stock launcher's Home
+    write_record(path, {"version": VERSION, "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "host": host,
+                        "launcher": launcher, "stock": stock, "stock_state": state, "home": home})
+    print(f"recorded the stock launcher {stock} ({state}) and Home ({home or 'no launcher by name'}) "
+          f"-> {path}")
+    return 0
+
+
+def handed_over(record, host):
+    """The handover record when it, and not this list's record, knows the stock launcher's real state.
+
+    That is a list applied after the launcher was installed: its record says the stock launcher was
+    off, and what turned it off was the handover. One the owner or the factory had off is "disabled" in
+    the handover record too, and stays off.
+    """
+    handover = load_handover(host)
+    if not handover:
+        warn_other_handovers(host)
+    if not handover or handover["stock_state"] != "enabled":
+        return None
+    home = record.get("home")
+    if home and home.split("/", 1)[0] not in (CUSTOM_LAUNCHER, handover["launcher"]):
+        return None   # another launcher owned Home when the list was applied: that one goes back
+    return handover if record["packages"].get(handover["stock"]) != "enabled" else None
+
+
+def warn_other_handovers(host):
+    """Say so when the launcher handover is only on record under another address (a new DHCP lease)."""
+    path = handover_path(host)
+    for other in sorted(path.parent.glob("handover-*.json")):
+        sys.stderr.write(f"a launcher handover is on record for another address: {other}\n"
+                         f"If that is this TV on a new address, move it to {path} first: without it the stock\n"
+                         f"launcher may stay off.\n")
+
+
+def restored_marker(path):
+    """The empty file beside a record that says it was put back. The record itself is never rewritten."""
+    return path.with_name(path.name + ".restored")
+
+
+def mark_restored(list_path, host):
+    """Note that this record was put back and verified, so the next disable.sh run starts a new one."""
+    path = find_record(list_path, host)
+    if path.exists():
+        restored_marker(path).touch(mode=0o600)
+    return 0
+
+
+def set_aside(path):
+    """Rename a record that was restored. Never deleted: it is still the only copy of that state."""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    target, n = path.with_name(f"{path.name}.restored-{stamp}"), 1
+    while target.exists():
+        n += 1
+        target = path.with_name(f"{path.name}.restored-{stamp}-{n}")
+    os.replace(path, target)
+    restored_marker(path).unlink()
+    print(f"the last record was restored on this TV, so this run takes a new one; the old one is {target}")
+
+
 def shell(dev, command):
     return (dev.shell(command, read_timeout_s=120.0) or "").strip()
 
@@ -522,8 +670,9 @@ def extend_record(path, record, names, installed, disabled):
 
 def save(list_path, host):
     path = find_record(list_path, host)
-    if path.exists():
-        record = load_record(path)
+    record = load_record(path) if path.exists() else None
+    finished = path if record and restored_marker(path).exists() else None
+    if record and not finished:
         packages = read_list(list_path)
         print(f"keeping the recovery record from {record.get('created')}: {path}")
         # Only a name the record does not hold, or holds as absent, can change it (extend_record), and
@@ -581,6 +730,8 @@ def save(list_path, host):
         "settings": scales,
         "packages": {name: package_state(name, installed, disabled) for name in targets},
     }
+    if finished:
+        set_aside(finished)
     write_record(path, record)
 
     already = sum(1 for state in record["packages"].values() if state == "disabled")
@@ -678,17 +829,24 @@ def restore_commands(list_path, stock, host):
     fallback_state = states.get(fallback)
 
     home = record.get("home")
+    handover = handed_over(record, host)
+    if handover:
+        sys.stderr.write(f"  {handover['stock']} was on until the launcher was installed "
+                         f"({handover.get('created')}), so it comes back and takes Home.\n")
+        commands.append(f"pm enable {handover['stock']}")
+        fallback = handover["stock"]
+        home = handover["home"]
     if home and home.split("/", 1)[0] != CUSTOM_LAUNCHER:
-        commands.append(f"cmd package set-home-activity --user 0 {home}")
+        commands.append(f"cmd package set-home-activity --user 0 {quoted_home(home)}")
     elif home and fallback_state != "enabled":
         # This project's launcher owned Home and the stock launcher was not on: Home stays where it
         # was. Its package is in the record as enabled, so it was enabled above.
-        commands.append(f"cmd package set-home-activity --user 0 {home}")
+        commands.append(f"cmd package set-home-activity --user 0 {quoted_home(home)}")
         sys.stderr.write(f"  Home goes back to {home}, which owned it when the record was taken: "
                          f"{fallback} was {fallback_state or 'not in the record'} then, so it stays as "
                          f"it is. To have it back: tools/tv.py 'pm enable {fallback}', then make it "
                          f"Home.\n")
-    elif not home and fallback_state in ("disabled", "absent"):
+    elif not home and not handover and fallback_state in ("disabled", "absent"):
         # No Home was recorded and the stock launcher was off or missing: there is nothing to resolve.
         sys.stderr.write(f"  leaving Home alone: none was recorded, and {fallback} was {fallback_state} "
                          f"when the record was taken\n")
@@ -752,6 +910,10 @@ def main():
     host = os.environ.get("TV_HOST", "").strip()
     if len(args) == 2 and args[0] == "--save":
         return save(args[1], host)
+    if len(args) == 3 and args[0] == "--save-handover" and host:
+        return save_handover(args[1], args[2], host)
+    if len(args) == 2 and args[0] == "--mark-restored" and host:
+        return mark_restored(args[1], host)
     if len(args) in (2, 3) and args[0] == "--commands":
         if not host:
             # tv.py's own words, then why this run cannot go on, then exit 2. The address is not
@@ -765,7 +927,9 @@ def main():
             print(command)
         return 0
     sys.stderr.write("usage: recovery.py --save <debloat list>\n"
-                     "       recovery.py --commands <debloat list> [stock launcher package]\n")
+                     "       recovery.py --commands <debloat list> [stock launcher package]\n"
+                     "       recovery.py --mark-restored <debloat list>            (needs TV_HOST)\n"
+                     "       recovery.py --save-handover <launcher> <stock>        (needs TV_HOST)\n")
     return 2
 
 

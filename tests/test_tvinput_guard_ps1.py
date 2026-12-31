@@ -184,7 +184,7 @@ class TvInputGuardPs1Test(unittest.TestCase):
         state.update(overrides)
         self.state_path.write_text(json.dumps(state))
 
-    def disable(self):
+    def disable(self, status=0):
         env = dict(os.environ, TV_HOST="192.168.1.50", HOME=str(self.home_dir),
                    USERPROFILE=str(self.home_dir), FAKE_TV_STATE=str(self.state_path),
                    FAKE_TV_LOG=str(self.log_path))
@@ -192,7 +192,7 @@ class TvInputGuardPs1Test(unittest.TestCase):
             [PWSH, "-NoProfile", "-File", str(self.tools / "disable.ps1"),
              "-TvHost", "192.168.1.50", str(self.list_path)],
             cwd=self.repo, env=env, capture_output=True, text=True, timeout=180)
-        self.assertEqual(result.returncode, 0, self.output(result))
+        self.assertEqual(result.returncode, status, self.output(result))
         return result
 
     def output(self, result):
@@ -219,7 +219,7 @@ class TvInputGuardPs1Test(unittest.TestCase):
         # 5.1 drops the loop's double quotes from an argument; on stdin the bytes are untouched.
         self.write_list([BEFORE, MEDIATEK, AFTER])
         self.tv(guard_packages=[MEDIATEK])
-        self.disable()
+        self.disable(status=3)   # kept back: not complete
         call = self.guard_call()
         self.assertIn("--batch", call["argv"])
         for entry in call["argv"]:
@@ -233,7 +233,7 @@ class TvInputGuardPs1Test(unittest.TestCase):
     def test_an_input_driver_is_skipped_when_the_marker_returns(self):
         self.write_list([BEFORE, MEDIATEK, AFTER])
         self.tv(guard_packages=[MEDIATEK])
-        result = self.disable()
+        result = self.disable(status=3)
         sent = self.sent_commands()
         self.assertNotIn(f"pm disable-user --user 0 {MEDIATEK}", sent)
         self.assertIn(f"pm disable-user --user 0 {BEFORE}", sent)

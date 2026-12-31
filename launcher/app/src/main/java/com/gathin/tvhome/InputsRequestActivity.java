@@ -19,7 +19,7 @@ public class InputsRequestActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        startActivity(new Intent(this, MainActivity.class)
+        SafeCalls.start(this, new Intent(this, MainActivity.class)
                 .setAction(MainActivity.ACTION_VIEW_INPUTS)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         finish();

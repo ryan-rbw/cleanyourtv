@@ -6,7 +6,7 @@ two runs out of six and nothing in the run said so; on a TV that refuses `pm dis
 package (#577, #1185) a list that changed nothing read like one that went through. After the batch the
 scripts now read `pm list packages -e --user 0`, name the listed packages still in it, say not to retry
 in a loop, and exit 1. A read that fails or lists no package prints one line saying the check did not
-run, and the run keeps its status 0: the batch itself went through.
+run, and the run ends with 3: not confirmed. So does a run a safety check took listed packages out of.
 
 The fake TV is the Home guard test's (tests/test_home_guard.py), with two answers added. The enabled
 list for user 0 carries out the batch's `pm disable-user` lines, except for the packages in
@@ -179,7 +179,7 @@ class DisableVerifyTest(unittest.TestCase):
             with self.subTest(entry=entry):
                 self.tv()
                 result, sent = self.disable(entry)
-                self.assertEqual(result.returncode, 0, self.output(result))
+                self.assertEqual(result.returncode, 3, self.output(result))
                 self.assertNotIn(f"pm disable-user --user 0 {STOCK}", sent)
                 self.assertIn(f"Skipping {STOCK}", self.output(result))
                 self.assertNotIn(HEADER, self.said(entry, result))
@@ -191,7 +191,7 @@ class DisableVerifyTest(unittest.TestCase):
                 self.tv(pinned=[BEFORE, AFTER], enabled_fails=True,
                         failed_output=f"package:{BEFORE}\n")
                 result, _ = self.disable(entry)
-                self.assertEqual(result.returncode, 0, self.output(result))
+                self.assertEqual(result.returncode, 3, self.output(result))
                 said = self.said(entry, result)
                 self.assertNotIn(HEADER, said)
                 self.assertEqual(said.count(COULD_NOT), 1, self.output(result))
@@ -207,7 +207,7 @@ class DisableVerifyTest(unittest.TestCase):
             with self.subTest(entry=entry):
                 self.tv(pinned=[AFTER], enabled_answer="Error: Unknown option: --user\n")
                 result, _ = self.disable(entry)
-                self.assertEqual(result.returncode, 0, self.output(result))
+                self.assertEqual(result.returncode, 3, self.output(result))
                 self.assertNotIn(HEADER, self.said(entry, result))
                 self.assertIn(COULD_NOT, self.said(entry, result))
 
@@ -218,7 +218,7 @@ class DisableVerifyTest(unittest.TestCase):
             with self.subTest(entry=entry):
                 self.tv(enabled_fails=True)
                 result, sent = self.disable(entry)
-                self.assertEqual(result.returncode, 0, self.output(result))
+                self.assertEqual(result.returncode, 3, self.output(result))
                 self.assertEqual(sent, ["pm list packages -d"])
                 self.assertNotIn(COULD_NOT, self.said(entry, result))
 

@@ -16,7 +16,7 @@ LIST = f"# My TV\ncom.example.before\n{SETUP}  # wizard\ncom.example.after\n"
 
 
 class SetupwraithGuardTest(unittest.TestCase):
-    def run_disable(self, wifi_owner, extra_env=None, dumpsys=None):
+    def run_disable(self, wifi_owner, extra_env=None, status=0, dumpsys=None):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp) / "repo"
             tools = repo / "tools"
@@ -33,8 +33,8 @@ class SetupwraithGuardTest(unittest.TestCase):
                 # The Home guard asks which app owns Home and which ones answer it.
                 '  *resolve-activity*) echo "com.google.android.tvlauncher/.MainActivity" ;;\n'
                 '  *query-activities*) echo "  com.google.android.tvlauncher/.MainActivity" ;;\n'
-                # The read-back after the batch (#1376) answers nothing, so CAPTURE keeps the batch.
-                '  *"pm list packages -e"*) ;;\n'
+                # The read-back after the batch (#1376): the listed packages are off, something else is on.
+                '  *"pm list packages -e"*) echo package:com.example.other ;;\n'
                 '  *) cat > "$CAPTURE" ;;\n'
                 'esac\n')
             client.chmod(0o755)
@@ -46,11 +46,11 @@ class SetupwraithGuardTest(unittest.TestCase):
             # The fake tv.py reads its stdin, so an inherited terminal would leave it waiting.
             result = subprocess.run(["bash", str(tools / "disable.sh"), "debloat.txt"], cwd=repo,
                                     env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
-            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.returncode, status, result.stderr)
             return capture.read_text().splitlines(), result.stderr
 
     def test_skipped_when_it_owns_wifi(self):
-        commands, stderr = self.run_disable(f"{SETUP}:10031")
+        commands, stderr = self.run_disable(f"{SETUP}:10031", status=3)
         self.assertNotIn(f"pm disable-user --user 0 {SETUP}", commands)
         self.assertEqual(commands[:2], ["pm disable-user --user 0 com.example.before",
                                         "pm disable-user --user 0 com.example.after"])
@@ -64,12 +64,12 @@ class SetupwraithGuardTest(unittest.TestCase):
 
     def test_skipped_when_dumpsys_fails(self):
         # for example tv.py stopping in the middle (a console encoding error, a timeout)
-        commands, stderr = self.run_disable(None, dumpsys='echo "partial output"; exit 1')
+        commands, stderr = self.run_disable(None, dumpsys='echo "partial output"; exit 1', status=3)
         self.assertNotIn(f"pm disable-user --user 0 {SETUP}", commands)
         self.assertIn("could not check", stderr)
 
     def test_skipped_when_no_network_listed(self):
-        commands, stderr = self.run_disable(None, dumpsys='echo "Wi-Fi is off"')
+        commands, stderr = self.run_disable(None, dumpsys='echo "Wi-Fi is off"', status=3)
         self.assertNotIn(f"pm disable-user --user 0 {SETUP}", commands)
         self.assertIn("could not check", stderr)
 

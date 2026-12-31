@@ -170,7 +170,7 @@ Everything the assistant does, you can run yourself. Two things have to be on th
 | You need | For |
 |---|---|
 | **Python 3** (any 3.x) | The tools. The venv command below installs what they import. |
-| **JDK 17 through 22** (a full JDK, including `jlink`) and **Android SDK platform 34** with **build-tools 34.0.0 or any newer 34.x** | Building the launcher. JDK 23 and newer stops Gradle 8.9. Platform 34 is the one the build reads; a newer platform does not replace it. On macOS, when none of these is installed: `brew install openjdk@17 android-commandlinetools`, then `sdkmanager "platforms;android-34" "build-tools;34.0.0"`. On Linux the install script looks in `~/Android/Sdk` and for `java` on your PATH. |
+| **JDK 17 through 22** (a full JDK, including `jlink`) and **Android SDK platform 34** with **build-tools 34.0.0 or any newer 34.x** | Building the launcher, unless Docker builds it for you ([tools/docker-build.md](tools/docker-build.md)). JDK 23 and newer stops Gradle 8.9. Platform 34 is the one the build reads; a newer platform does not replace it. On macOS, when none of these is installed: `brew install openjdk@17 android-commandlinetools`, then `sdkmanager "platforms;android-34" "build-tools;34.0.0"`. On Linux the install script looks in `~/Android/Sdk` and for `java` on your PATH. |
 
 `tools/tv.py` talks to network ADB on port 5555. If that port stays closed and the TV offers
 Wireless debugging with a pairing code (the Chromecast with Google TV and the Google TV Streamer
@@ -372,7 +372,7 @@ TV_HOST=192.168.1.50 tools/restore.sh examples/<your tv>/debloat.txt com.google.
 |---|---|
 | **A record comes first** | Before `tools/disable.sh` changes anything it writes down what the TV looked like, in `~/.cleanyourtv/`. |
 | **Restore replays it** | A package you had disabled yourself stays disabled, and Home goes back to the component that owned it. |
-| **The launcher stays installed** | Remove it from the TV's Settings → Apps if you want it gone. |
+| **The launcher stays installed** | Remove it from the TV's Settings → Apps if you want it gone, but only once the stock launcher is back on the screen: until then it is the TV's only Home. |
 | **No computer?** | If the TV is unreachable, its own Settings → Apps page can re-enable packages too. |
 
 **More:** [docs/restore.md](docs/restore.md) has what the record holds, when the stock launcher argument
@@ -518,7 +518,8 @@ More, with the paths for Google TV, Android TV and Fire OS:
 <details>
 <summary><b>AirPlay?</b></summary>
 
-Not from this repo. Chromecast built-in stays for Android phones. For iPhones,
+If the TV came with AirPlay (many Sony, LG and Samsung sets from 2019 on), it stays: leave its packages on. This repo does not
+add it to a TV without it. Chromecast built-in stays for Android phones. For iPhones on such a set,
 [jqssun/android-airplay-server](https://github.com/jqssun/android-airplay-server) works; an install
 script for it is in [PR #84](https://github.com/Gathin23/cleanyourtv/pull/84).
 

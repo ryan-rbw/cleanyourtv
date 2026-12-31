@@ -29,6 +29,15 @@ Before `tools/disable.sh` changes anything it writes down what the TV looked lik
 
 That record lives in `~/.cleanyourtv/`, one file per TV and list.
 
+`launcher/build-and-install.sh` turns the stock launcher off as well, and writes its own record first
+(`handover-<address>.json`): the stock launcher and what owned Home. The undo reads both, so the stock launcher
+comes back whichever went on first, the list or the launcher. A TV set up with an older copy of the install script
+has no such record; pass the stock launcher's package as the second argument there. Either way, see the stock
+launcher on the screen before you remove the new one.
+
+Once an undo went through and was checked, its record has done its work: the next `tools/disable.sh` run sets it
+aside (renamed, never deleted) and writes a new one, so what you changed in between is kept.
+
 - The file is named after the address the TV was reached at, so `TV_HOST` is what picks the record:
   a run without it stops with tv.py's line and sends nothing to the TV, rather than falling back to
   the whole list for a record it cannot name.
@@ -105,8 +114,9 @@ After the batch, `tools/restore.sh` reads the TV back and exits 1 when the resto
 all - a package the plan enabled that is still disabled for user 0 (`Still disabled after the restore,
 although the plan enables them`), or a Home that resolves to a component other than the one in the
 record (`Home did not go back`). Each of those lines ends with the `tools/tv.py` command that finishes
-that package or that Home by hand. A read that fails or names no component only says the check could
-not run (`Could not check Home`), which is not the same as a failed restore.
+that package or that Home by hand. A read that fails or names no component says the check could not
+run (`Could not check Home`) and the run exits 3: the restore was sent, but nothing confirmed it. Run
+it again once the TV answers.
 
 Exit 2 is about the command line rather than the restore: a word that is not a debloat list plus the
 optional stock launcher package - a flag copied from another script, a second list, an extra word - and

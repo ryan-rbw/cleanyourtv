@@ -57,6 +57,9 @@ def save():
 def answer(command):
     if command == "pm list packages":
         return "".join(f"package:{name}\n" for name in state["installed"])
+    if command == "pm list packages -e --user 0":
+        off = set(state["disabled"]) | {c.split()[-1] for c in state["commands"] if c.startswith("pm disable-user")}
+        return "".join(f"package:{name}\n" for name in state["installed"] if name not in off)
     if command == "pm list packages -d":
         return "".join(f"package:{name}\n" for name in state["disabled"])
     if command.startswith("cmd package query-activities"):

@@ -3,6 +3,15 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 : "${TV_HOST:?set TV_HOST to the TV IP address, e.g. TV_HOST=192.168.1.50 $0}"
+# Both names go into commands the TV's shell runs, and one of them is a package this script disables.
+for name in STOCK_LAUNCHER LAUNCHER_APPLICATION_ID; do
+  value="${!name:-}"
+  if [ -z "$value" ] || { [ "$name" = STOCK_LAUNCHER ] && [ "$value" = none ]; }; then continue; fi
+  if ! [[ "$value" =~ ^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$ ]]; then
+    echo "$name is not a package name: $value. Nothing was sent to the TV." >&2
+    exit 2
+  fi
+done
 TOOLS="$(cd ../tools && (pwd -W 2>/dev/null || pwd))"   # absolute (Windows form on Git Bash, for Windows Python), so the venv's Python doesn't warn about "../" in its prefix
 PY=$TOOLS/venv/bin/python
 [ -x "$PY" ] || PY=$TOOLS/venv/Scripts/python.exe
@@ -130,7 +139,7 @@ if [ -z "${STOCK_LAUNCHER:-}" ]; then
           | tr -d '\r' | grep -o '[A-Za-z0-9_.]*/' | tr -d / | sort -u)
         FOUND=""; N=0
         for k in $KNOWN_STOCK_LAUNCHERS; do
-          if printf '%s\n' "$CLAIMANTS" | grep -qx "$k"; then FOUND=$k; N=$((N + 1)); fi
+          if grep -qx "$k" <<< "$CLAIMANTS"; then FOUND=$k; N=$((N + 1)); fi
         done
         if [ "$N" -eq 1 ]; then
           STOCK_LAUNCHER=$FOUND; echo "Home is Android's chooser; the stock launcher among the candidates is $STOCK_LAUNCHER."
@@ -163,7 +172,7 @@ if [ "$STOCK_LAUNCHER" = com.google.android.apps.tv.launcherx ]; then
   # Both probes chain with && so the marker prints only if both queries succeeded: a failed call must stop, not pass.
   PROBE=$("$PY" -I ../tools/tv.py 'pm list packages --user 0 com.smartdevice.global.service && pm list users && echo launcherx-guard-probed') || PROBE=""
   PROBE=$(printf '%s\n' "$PROBE" | tr -d '\r')
-  if ! printf '%s\n' "$PROBE" | grep -qx 'launcherx-guard-probed'; then
+  if ! grep -qx 'launcherx-guard-probed' <<< "$PROBE"; then
     echo "ERROR: could not check this TV for a second Android user and com.smartdevice.global.service." >&2
     if [ -n "$PROBE" ]; then printf '%s\n' "$PROBE" | tail -n 5 >&2; fi
     echo "Nothing was pushed or disabled. Run again, or use STOCK_LAUNCHER=none to keep launcherx and skip the check." >&2
@@ -183,6 +192,9 @@ HOME_QUERY='cmd package resolve-activity --brief -a android.intent.action.MAIN -
 if [ "$STOCK_LAUNCHER" = none ]; then DISABLE_STOCK="echo stock launcher left alone"
 else DISABLE_STOCK="pm disable-user --user 0 $STOCK_LAUNCHER"; fi
 APK=app/build/outputs/apk/release/app-release.apk
+# What the TV had before the handover, on disk before the first change, so tools/restore.sh can bring
+# the stock launcher back whichever was applied first, the list or the launcher. No record, no change.
+if [ "$STOCK_LAUNCHER" != none ]; then "$PY" -I ../tools/recovery.py --save-handover "$APP_ID" "$STOCK_LAUNCHER"; fi
 "$PY" -I ../tools/b64push.py "$APK" /data/local/tmp/tvhome.apk
 # Install on its own: in the batch below a failed install (e.g. "not enough space" on a full /data)
 # would not stop the stock launcher from being disabled.
@@ -220,15 +232,79 @@ START_OUT=$("$PY" -I ../tools/tv.py "$START_CMD")
 echo "$START_OUT"
 # Both halves matter: some builds answer "Status: ok" for a task that was merely brought to the
 # front, and an activity that cannot start still prints "Error: Activity not started".
-if ! printf '%s' "$START_OUT" | grep -qF 'Status: ok' || printf '%s' "$START_OUT" | grep -qi '^Error'; then
+# A here-string, not a pipe: grep -q stops at the first match, printf then dies of SIGPIPE, and under pipefail
+# the pipeline reads as "no match" now and then: a good start called failed, or an Error line not seen.
+if ! grep -qF 'Status: ok' <<< "$START_OUT" || grep -qi '^Error' <<< "$START_OUT"; then
   echo "ERROR: the new launcher did not start (see above); $STOCK_LAUNCHER was left enabled." >&2
   exit 1
+fi
+# Home's owner, or an empty string when the TV cannot be reached (pipefail would otherwise make a
+# lost connection abort the script with no explanation).
+query_home() {
+  "$PY" -I ../tools/tv.py "$HOME_QUERY" 2>/dev/null | tail -n 1 | tr -d '\r' || true
+}
+
+# Put the stock launcher back and check that it took. A TV whose new Home does not start can only be
+# rescued over ADB, so the commands are in a local file as well (write_recovery_file): when it is the
+# connection that broke, the terminal that ran this script may never come back.
+rollback_home() {
+  if [ "$STOCK_LAUNCHER" = none ]; then
+    echo "ERROR: Home is not the new launcher, and no stock launcher was disabled; nothing to roll back." >&2
+    return 1
+  fi
+  "$PY" -I ../tools/tv.py "pm enable --user 0 $STOCK_LAUNCHER" >/dev/null 2>&1 || true
+  # set-home-activity needs pkg/activity on Android 9, so resolve the component on the TV first.
+  "$PY" -I ../tools/tv.py "cmd package set-home-activity --user 0 \$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME $STOCK_LAUNCHER | tail -n 1)" >/dev/null 2>&1 || true
+  BACK=$(query_home)
+  case "$BACK" in
+    "$STOCK_LAUNCHER"/*) echo "$STOCK_LAUNCHER owns Home again." >&2; rm -f "$REC"; return 0 ;;
+  esac
+  echo "ERROR: recovery is incomplete; Home still resolves to '${BACK:-nothing}'." >&2
+  echo "The commands that finish it are in $REC; the TV still needs ADB for them." >&2
+  return 1
+}
+
+# On disk before the stock launcher is disabled, not once something has gone wrong: this computer can
+# crash, or lose the TV, at any point after that. Removed when Home is confirmed on either launcher.
+REC="${HOME:-$PWD}/cleanyourtv-handover-$(printf '%s' "$TV_HOST" | tr -c 'A-Za-z0-9._-' '_').txt"
+write_recovery_file() {
+  {
+    echo "# cleanyourtv: the launcher handover on $TV_HOST did not finish. From the repo root:"
+    echo "TV_HOST=$TV_HOST tools/tv.py 'pm enable --user 0 $STOCK_LAUNCHER'"
+    echo "TV_HOST=$TV_HOST tools/tv.py 'cmd package set-home-activity --user 0 \$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME $STOCK_LAUNCHER | tail -n 1)'"
+    echo "# then check: TV_HOST=$TV_HOST tools/tv.py '$HOME_QUERY'"
+  } > "$REC"
+}
+
+# Ctrl-C or a closed terminal between the disable and the Home check used to leave the TV wherever it was.
+handover_interrupted() {
+  # The terminal or a `| tee` may be gone too: nothing said here may stop the rollback (`|| true` also
+  # keeps set -e out of rollback_home).
+  trap '' INT TERM HUP PIPE
+  echo "Interrupted while Home was being switched; putting the stock launcher back." >&2 || true
+  rollback_home || true
+  exit "$1"
+}
+if [ "$STOCK_LAUNCHER" != none ]; then
+  if ! write_recovery_file 2>/dev/null; then
+    echo "ERROR: could not write $REC, which holds the way back if the TV drops off now." >&2
+    echo "$STOCK_LAUNCHER was left enabled and is still Home. Make that folder writable and run this again." >&2
+    exit 1
+  fi
+  trap 'handover_interrupted 130' INT
+  trap 'handover_interrupted 143' TERM
+  trap 'handover_interrupted 129' HUP
+  trap 'handover_interrupted 141' PIPE   # what reads the output went away
 fi
 printf '%s\n' \
   "pm grant $APP_ID android.permission.ACCESS_FINE_LOCATION 2>/dev/null; echo location-granted" \
   "cmd package compile -m speed -f $APP_ID" \
   "$DISABLE_STOCK" \
-  | "$PY" -I ../tools/tv.py --batch
+  | "$PY" -I ../tools/tv.py --batch || {
+  # The TV may have run the disable and only its answer was lost, so this must not end the script: the
+  # Home check below decides, and rolls back when Home is not where it should be.
+  echo "The step that disables the stock launcher did not finish (see above); checking where Home is." >&2
+}
 
 # set-home-activity on its own, so its result is read: our launcher is a HOME candidate whenever it
 # is installed, so the chooser check below cannot tell a successful switch from a failed one on its
@@ -240,40 +316,6 @@ case "$SET_HOME_OUT" in
   *) SET_HOME_OK=no ;;
 esac
 
-# Home's owner, or an empty string when the TV cannot be reached (pipefail would otherwise make a
-# lost connection abort the script with no explanation).
-query_home() {
-  "$PY" -I ../tools/tv.py "$HOME_QUERY" 2>/dev/null | tail -n 1 | tr -d '\r' || true
-}
-
-# Put the stock launcher back and check that it took. A TV whose new Home does not start can only be
-# rescued over ADB, so the commands go into a local file as well: when it is the connection that
-# broke, the terminal that ran this script may never come back.
-rollback_home() {
-  if [ "$STOCK_LAUNCHER" = none ]; then
-    echo "ERROR: Home is not the new launcher, and no stock launcher was disabled; nothing to roll back." >&2
-    return 1
-  fi
-  "$PY" -I ../tools/tv.py "pm enable --user 0 $STOCK_LAUNCHER" >/dev/null 2>&1 || true
-  # set-home-activity needs pkg/activity on Android 9, so resolve the component on the TV first.
-  "$PY" -I ../tools/tv.py "cmd package set-home-activity --user 0 \$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME $STOCK_LAUNCHER | tail -n 1)" >/dev/null 2>&1 || true
-  BACK=$(query_home)
-  case "$BACK" in
-    "$STOCK_LAUNCHER"/*) echo "$STOCK_LAUNCHER owns Home again." >&2; return 0 ;;
-  esac
-  REC="${HOME:-$PWD}/cleanyourtv-handover-$(printf '%s' "$TV_HOST" | tr -c 'A-Za-z0-9._-' '_').txt"
-  {
-    echo "# cleanyourtv: the launcher handover on $TV_HOST did not finish. From the repo root:"
-    echo "TV_HOST=$TV_HOST tools/tv.py 'pm enable --user 0 $STOCK_LAUNCHER'"
-    echo "TV_HOST=$TV_HOST tools/tv.py 'cmd package set-home-activity --user 0 \$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME $STOCK_LAUNCHER | tail -n 1)'"
-    echo "# then check: TV_HOST=$TV_HOST tools/tv.py '$HOME_QUERY'"
-  } > "$REC" 2>/dev/null || REC=""
-  echo "ERROR: recovery is incomplete; Home still resolves to '${BACK:-nothing}'." >&2
-  if [ -n "$REC" ]; then echo "The commands that finish it are in $REC; the TV still needs ADB for them." >&2
-  else echo "Re-run once the TV answers: pm enable --user 0 $STOCK_LAUNCHER, then set its Home activity." >&2; fi
-  return 1
-}
-
 # Order matters: the new launcher is started before the stock one is disabled, and the home
 # preference is set after. Android drops the preference whenever the set of HOME apps changes, and
 # on Google TV 14 the next candidate is the setup wizard's RecoveryActivity, which crash-loops
@@ -281,17 +323,19 @@ rollback_home() {
 # stock launcher back if it is not ours.
 HOME_NOW=$(query_home)
 # A second launcher (e.g. Projectivy at HOME priority 0) can keep claiming Home, so with no user
-# default resolve-activity answers with Android's chooser ("android") even though set-home-activity
+# default resolve-activity answers with Android's chooser (android/...ResolverActivity) even though set-home-activity
 # succeeded. That is a correct handover, not a failure, as long as our launcher is a HOME claimant;
 # rolling back there undid a good state on a Haier MatrixTV EE (#4068). But our launcher is a HOME
 # candidate whenever it is installed, so "ours is a claimant" alone would also accept a chooser left
 # by a set-home-activity that did not take. Keep the handover only when set-home-activity answered
 # Success (SET_HOME_OK above) and our launcher is among the claimants; otherwise fall through to the
 # rollback below.
-if [ "$HOME_NOW" = android ] && [ "$SET_HOME_OK" = yes ]; then
+HOME_IS_CHOOSER=no
+case "$HOME_NOW" in android | android/*) HOME_IS_CHOOSER=yes ;; esac   # android/...ResolverActivity
+if [ "$HOME_IS_CHOOSER" = yes ] && [ "$SET_HOME_OK" = yes ]; then
   CLAIMANTS=$("$PY" -I ../tools/tv.py 'cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.HOME' \
     | tr -d '\r' | grep -o '[A-Za-z0-9_.]*/' | tr -d / | sort -u)
-  if printf '%s\n' "$CLAIMANTS" | grep -qx "$APP_ID"; then
+  if grep -qx "$APP_ID" <<< "$CLAIMANTS"; then
     HOME_NOW=$APP_ID/chooser
     echo "Home is Android's chooser; set-home-activity reported Success and $APP_ID is a registered HOME candidate (a second launcher also claims Home), so the handover is kept."
   fi
@@ -315,9 +359,13 @@ case "$HOME_NOW" in
         echo "On Google TV this usually means com.google.android.tungsten.setupwraith also claims Home: add it to" >&2
         echo "your debloat list (see README, Troubleshooting), apply the list, then run this script again." >&2
       fi
+      trap - INT TERM HUP PIPE
       exit 1
     fi ;;
 esac
+# Home is confirmed: from here on there is nothing to roll back.
+trap - INT TERM HUP PIPE
+[ "$STOCK_LAUNCHER" = none ] || rm -f "$REC"
 
 # Optional accessibility services. Off unless asked for, and Android switches them off again on
 # every reinstall, so pass the flag each time you run this script.

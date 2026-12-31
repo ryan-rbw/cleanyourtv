@@ -28,6 +28,12 @@ $ErrorActionPreference = 'Stop'
 $OutputEncoding = New-Object System.Text.UTF8Encoding $false
 if (-not $TvHost) { throw 'pass -TvHost <tv ip> or set $env:TV_HOST' }
 $env:TV_HOST = $TvHost
+# Both names go into commands the TV's shell runs, and one of them is a package this script disables.
+foreach ($name in @($StockLauncher, $LauncherApplicationId)) {
+    if ($name -and $name -cne 'none' -and $name -notmatch '^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$') {
+        throw "not a package name: $name. Nothing was sent to the TV."
+    }
+}
 Set-Location $PSScriptRoot
 
 $py = '..\tools\venv\Scripts\python.exe'
@@ -148,6 +154,11 @@ if ($StockLauncher -eq 'com.google.android.apps.tv.launcherx') {
 $disableStock = if ($StockLauncher -eq 'none') { 'echo stock launcher left alone' } else { "pm disable-user --user 0 $StockLauncher" }
 
 $apk = 'app\build\outputs\apk\release\app-release.apk'
+# What the TV had before the handover, on disk before the first change (see build-and-install.sh).
+if ($StockLauncher -ne 'none') {
+    & $py -I ..\tools\recovery.py --save-handover $appId $StockLauncher
+    if ($LASTEXITCODE -ne 0) { throw 'the launcher handover could not be recorded, so nothing was changed on the TV' }
+}
 & $py -I ..\tools\b64push.py $apk /data/local/tmp/tvhome.apk
 if ($LASTEXITCODE -ne 0) { throw 'APK upload failed' }
 $out = & $py -I ..\tools\tv.py 'pm install -r /data/local/tmp/tvhome.apk; rm -f /data/local/tmp/tvhome.apk'
@@ -173,6 +184,50 @@ $startCmd = if ($StockLauncher -eq 'none') { "am start -W -n $appId/${appClassPr
 $start = (& $py -I ..\tools\tv.py $startCmd) -join "`n"
 Write-Host $start
 if ($LASTEXITCODE -ne 0 -or $start -notmatch 'Status: ok' -or $start -match '(?m)^Error') { throw "the new launcher did not start (see above); $StockLauncher was left enabled" }
+$homeQuery = 'cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME'
+# Home's owner, or '' when the TV cannot be reached: $null.Trim() would throw past the rollback.
+function Get-HomeNow {
+    $ErrorActionPreference = 'Continue'
+    $line = @(& $py -I ..\tools\tv.py $homeQuery 2>$null) | Where-Object { $_ -match '\S' } | Select-Object -Last 1
+    if ($LASTEXITCODE -ne 0) { return '' }
+    "$line".Trim()
+}
+# Put the stock launcher back and check that it took. A TV whose new Home does not start can only be
+# rescued over ADB, so the commands are in a local file as well, written before the stock launcher is disabled.
+function Undo-Handover {
+    if ($StockLauncher -eq 'none') {
+        Write-Warning 'Home is not the new launcher, and no stock launcher was disabled; nothing to roll back.'
+        return $false
+    }
+    $ErrorActionPreference = 'Continue'
+    & $py -I ..\tools\tv.py "pm enable --user 0 $StockLauncher" 2>$null | Out-Null
+    $enableExit = $LASTEXITCODE
+    if ($enableExit -ne 0) { Write-Warning "stock launcher enable failed (exit code $enableExit); checking recovery" }
+    # set-home-activity needs pkg/activity on Android 9, so resolve the stock component on the TV.
+    & $py -I ..\tools\tv.py "cmd package set-home-activity --user 0 `$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME $StockLauncher | tail -n 1)" 2>$null | Out-Null
+    $setHomeExit = $LASTEXITCODE
+    if ($setHomeExit -ne 0) { Write-Warning "stock Home restore failed (exit code $setHomeExit); checking recovery" }
+    $back = Get-HomeNow
+    if ($enableExit -eq 0 -and $setHomeExit -eq 0 -and $back -like "$StockLauncher/*") { Write-Warning "$StockLauncher owns Home again."; Remove-Item -LiteralPath $rec -ErrorAction SilentlyContinue; return $true }
+    Write-Warning "recovery is incomplete; Home still resolves to '$(if ($back) { $back } else { 'nothing' })'."
+    Write-Warning "The commands that finish it are in $rec; the TV still needs ADB for them."
+    return $false
+}
+$homeDir = if ($env:USERPROFILE) { $env:USERPROFILE } elseif ($env:HOME) { $env:HOME } else { (Get-Location).Path }
+$rec = Join-Path $homeDir ("cleanyourtv-handover-" + ($TvHost -replace '[^A-Za-z0-9._-]', '_') + '.txt')
+$lines = @(
+    "# cleanyourtv: the launcher handover on $TvHost did not finish. From the repo root:",
+    "tools\venv\Scripts\python.exe tools\tv.py 'pm enable --user 0 $StockLauncher'   # with `$env:TV_HOST='$TvHost'",
+    "tools\venv\Scripts\python.exe tools\tv.py 'cmd package set-home-activity --user 0 `$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME $StockLauncher | tail -n 1)'",
+    "# then check: tools\venv\Scripts\python.exe tools\tv.py '$homeQuery'"
+)
+if ($StockLauncher -ne 'none') {
+    try { $lines | Out-File -Encoding ascii -LiteralPath $rec }
+    catch { throw "could not write $rec, which holds the way back if the TV drops off now. $StockLauncher was left enabled and is still Home." }
+}
+# Ctrl-C between the disable and the Home check runs the finally below, which puts the stock launcher back.
+$handoverOpen = $StockLauncher -ne 'none'
+try {
 @(
     "pm grant $appId android.permission.ACCESS_FINE_LOCATION 2>/dev/null; echo location-granted",
     "cmd package compile -m speed -f $appId",
@@ -189,52 +244,13 @@ if ($LASTEXITCODE -ne 0) { Write-Warning "tv.py --batch failed (exit code $LASTE
 $setHomeOut = (& $py -I ..\tools\tv.py "cmd package set-home-activity --user 0 $appId/${appClassPrefix}MainActivity" 2>$null) -join "`n"
 $setHomeOk = ($LASTEXITCODE -eq 0 -and $setHomeOut -match 'Success')
 
-$homeQuery = 'cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME'
-# Home's owner, or '' when the TV cannot be reached: $null.Trim() would throw past the rollback.
-function Get-HomeNow {
-    $ErrorActionPreference = 'Continue'
-    $line = @(& $py -I ..\tools\tv.py $homeQuery 2>$null) | Where-Object { $_ -match '\S' } | Select-Object -Last 1
-    if ($LASTEXITCODE -ne 0) { return '' }
-    "$line".Trim()
-}
-# Put the stock launcher back and check that it took. A TV whose new Home does not start can only be
-# rescued over ADB, so the commands also go into a local file (build-and-install.sh does the same).
-function Undo-Handover {
-    if ($StockLauncher -eq 'none') {
-        Write-Warning 'Home is not the new launcher, and no stock launcher was disabled; nothing to roll back.'
-        return $false
-    }
-    $ErrorActionPreference = 'Continue'
-    & $py -I ..\tools\tv.py "pm enable --user 0 $StockLauncher" 2>$null | Out-Null
-    $enableExit = $LASTEXITCODE
-    if ($enableExit -ne 0) { Write-Warning "stock launcher enable failed (exit code $enableExit); checking recovery" }
-    # set-home-activity needs pkg/activity on Android 9, so resolve the stock component on the TV.
-    & $py -I ..\tools\tv.py "cmd package set-home-activity --user 0 `$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME $StockLauncher | tail -n 1)" 2>$null | Out-Null
-    $setHomeExit = $LASTEXITCODE
-    if ($setHomeExit -ne 0) { Write-Warning "stock Home restore failed (exit code $setHomeExit); checking recovery" }
-    $back = Get-HomeNow
-    if ($enableExit -eq 0 -and $setHomeExit -eq 0 -and $back -like "$StockLauncher/*") { Write-Warning "$StockLauncher owns Home again."; return $true }
-    $homeDir = if ($env:USERPROFILE) { $env:USERPROFILE } elseif ($env:HOME) { $env:HOME } else { (Get-Location).Path }
-    $rec = Join-Path $homeDir ("cleanyourtv-handover-" + ($TvHost -replace '[^A-Za-z0-9._-]', '_') + '.txt')
-    $lines = @(
-        "# cleanyourtv: the launcher handover on $TvHost did not finish. From the repo root:",
-        "tools\venv\Scripts\python.exe tools\tv.py 'pm enable --user 0 $StockLauncher'   # with `$env:TV_HOST='$TvHost'",
-        "tools\venv\Scripts\python.exe tools\tv.py 'cmd package set-home-activity --user 0 `$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME $StockLauncher | tail -n 1)'",
-        "# then check: tools\venv\Scripts\python.exe tools\tv.py '$homeQuery'"
-    )
-    try { $lines | Out-File -Encoding ascii $rec } catch { $rec = '' }
-    Write-Warning "recovery is incomplete; Home still resolves to '$(if ($back) { $back } else { 'nothing' })'."
-    if ($rec) { Write-Warning "The commands that finish it are in $rec; the TV still needs ADB for them." }
-    else { Write-Warning "Re-run once the TV answers: pm enable --user 0 $StockLauncher, then set its Home activity." }
-    return $false
-}
 # Order matters, see build-and-install.sh: start the new launcher, disable the stock one, set the
 # preference last, then check where Home ended up and put the stock launcher back if it is not ours.
 $homeNow = Get-HomeNow
 # A second launcher (e.g. Projectivy) can keep claiming Home, so resolve-activity answers with the
 # chooser ("android") even though set-home-activity took. Keep the handover only when set-home-activity
 # reported Success and our launcher is among the claimants; otherwise fall through to the rollback (#4068).
-if ($homeNow -eq 'android' -and $setHomeOk) {
+if (($homeNow -eq 'android' -or $homeNow -like 'android/*') -and $setHomeOk) {
     $claimants = (& $py -I ..\tools\tv.py 'cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.HOME') -join "`n"
     if ($claimants -match ([regex]::Escape($appId) + '/')) {
         $homeNow = "$appId/chooser"
@@ -247,11 +263,20 @@ if ($homeNow -and $homeNow -notlike "$appId/*" -and $keepStockHome) {
 }
 elseif ($homeNow -notlike "$appId/*") {
     $reason = if ($homeNow) { "Home resolves to '$homeNow', not to the new launcher" } else { 'the TV stopped answering while Home was being switched, so the outcome is unknown' }
+    $handoverOpen = $false
     $restored = Undo-Handover
     $hint = if ($homeNow) { ' On Google TV this usually means com.google.android.tungsten.setupwraith also claims Home: add it to your debloat list (see README, Troubleshooting), apply it, then run this script again.' } else { '' }
     throw "$reason; $(if ($restored) { "$StockLauncher was re-enabled." } else { 'recovery is incomplete (see above).' })$hint"
 }
 else { Write-Host "Home now resolves to $homeNow" }
+if ($handoverOpen) { Remove-Item -LiteralPath $rec -ErrorAction SilentlyContinue }
+$handoverOpen = $false
+} finally {
+    if ($handoverOpen) {
+        Write-Warning 'Interrupted while Home was being switched; putting the stock launcher back.'
+        Undo-Handover | Out-Null
+    }
+}
 # Optional accessibility services, appended to enabled_accessibility_services without dropping others.
 function Enable-Service([string]$Name) {
     $svc = "$appId/${appClassPrefix}${Name}"
