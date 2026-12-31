@@ -5,6 +5,9 @@
 #
 # Usage: tools\restore.ps1 -TvHost 192.168.1.50 examples\xiaomi-mi-tv-4a\debloat.txt [-Stock stock.launcher.package]
 # The list path is taken as typed: a folder like "tv [old]" needs no backtick escaping.
+#
+# Exit status, as restore.sh: 0 restored and the TV confirmed it; 3 sent, but the TV did not answer the
+# check; 1 no plan, a batch that died, or a TV that did not take the plan.
 param(
     [Parameter(Mandatory = $true, Position = 0)][string]$List,
     [string]$Stock = 'com.google.android.tvlauncher',
@@ -31,8 +34,9 @@ if ($LASTEXITCODE -ne 0) { throw "tv.py --batch failed (exit code $LASTEXITCODE)
 
 # Same as restore.sh: read the TV back, since tv.py --batch exits 0 when the TV refuses a line. A package
 # the plan enables that is still disabled for user 0, or a Home that does not resolve to the planned
-# component, fails the run; a read that fails or gives no component only says the check did not run.
+# component, fails the run; a read that fails or gives no component ends it with 3, not 0.
 $failed = $false
+$unverified = $false
 $wantOn = @($cmds | ForEach-Object { if ("$_" -match '^pm enable (\S+)$') { $Matches[1] } })
 if ($wantOn.Count -gt 0) {
     # Windows PowerShell turns redirected stderr into an error that 'Stop' would throw.
@@ -49,11 +53,14 @@ if ($wantOn.Count -gt 0) {
         }
     } else {
         Write-Warning "Could not check which packages are still disabled: compare 'pm list packages -d --user 0' with the list by hand."
+        $unverified = $true
     }
 }
-# Only a component the plan names; the no-record fallback asks the TV to resolve the stock launcher.
-$wantHome = @($cmds | ForEach-Object { if ("$_" -match '^cmd package set-home-activity --user 0 ([^$\s]\S*)$') { $Matches[1] } }) | Select-Object -Last 1
-if ($wantHome) {
+# The component the plan names (quoted when it holds a `$`), or, where the plan asks the TV to resolve the
+# stock launcher, that launcher's package: Home then has to be one of its activities.
+$wantHome = @($cmds | ForEach-Object { if ("$_".Replace("'", '') -match '^cmd package set-home-activity --user 0 ([^$\s]\S*)$') { $Matches[1] } }) | Select-Object -Last 1
+$wantPkg = @($cmds | ForEach-Object { if ("$_" -match '^cmd package set-home-activity --user 0 \$\(.* ([A-Za-z0-9_.]+) \| tail -n 1\)$') { $Matches[1] } }) | Select-Object -Last 1
+if ($wantHome -or $wantPkg) {
     $ErrorActionPreference = 'Continue'
     $now = "$(@(& $py -I $tvPy 'cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME' 2>$null) | Select-Object -Last 1)".Trim()
     $ErrorActionPreference = 'Stop'
@@ -61,9 +68,22 @@ if ($wantHome) {
     $short = { param($c) $c -creplace '^([^/]+)/\1\.', '$1/.' }
     if ($now -cnotmatch '^[A-Za-z_][A-Za-z0-9_.]*/[A-Za-z0-9_.$]+$') {
         Write-Warning "Could not check Home: the TV did not name the activity that answers it. Check it with tools\tv.py 'cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME'."
+        $unverified = $true
+    } elseif ($wantPkg) {
+        if ($now.Split('/')[0] -cne $wantPkg) {
+            Write-Warning "Home did not go back: the TV resolves $now, and the stock launcher is $wantPkg. If this TV's stock launcher has another name, pass it with -Stock <package>."
+            $failed = $true
+        }
     } elseif ((& $short $now) -cne (& $short $wantHome)) {
         Write-Warning "Home did not go back: the TV resolves $now, and the record has $wantHome. Run tools\tv.py 'cmd package set-home-activity --user 0 $wantHome' once by hand."
         $failed = $true
     }
 }
 if ($failed) { exit 1 }
+if ($unverified) {
+    Write-Warning 'The restore was sent, but not confirmed. Once the TV answers (tools\tv.py --probe), run it again.'
+    exit 3
+}
+# Verified: the next disable.ps1 run on this TV starts from what the TV looks like then.
+& $py -I (Join-Path $repo 'tools\recovery.py') --mark-restored $List
+if ($LASTEXITCODE -ne 0) { throw 'the TV is restored, but its recovery record could not be marked as used' }

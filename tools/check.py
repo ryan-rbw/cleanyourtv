@@ -9,8 +9,9 @@ A firmware update re-enables listed packages, hands Home back to the stock launc
 preloads, and nothing in this repo notices: nobody runs disable.sh again, and restore.sh would undo
 the cleanup instead of redoing it. This command compares the TV with the list and exits 1 when the
 TV drifted, so it fits a cron job; --fix applies the list again. It never writes a recovery record of
-its own (a record of the TV after cleanup would make undo leave the whole list disabled), but when
-this TV and list have one, it first adds what disable.sh would: the names the list gained since then,
+its own (a record of the TV after cleanup would make undo leave the whole list disabled), so without one,
+or with one restore.sh has already put back, it refuses to disable anything: run tools/disable.sh, which
+records first. With a record, it first adds what disable.sh would: the names the list gained since then,
 and a package the record calls absent that is installed and enabled now. Undo then still means undo.
 
 It compares the TV with the list, not the record: the record holds what the TV looked like *before*
@@ -462,6 +463,12 @@ def main():
                          f"of the list and run it again. Nothing was checked or changed.\n")
         return 2
 
+    try:
+        device = recovery.required_device(list_path)
+    except SystemExit as e:
+        sys.stderr.write(f"{e.code} Nothing was checked or changed.\n")
+        return 2
+
     # adb_shell raises its own errors as plain Exception subclasses, not OSError:
     # TcpTimeoutException when nobody accepts the "Allow USB debugging?" prompt in time (after the
     # authorisations were revoked, or for a key the TV has not seen) or when the TV goes to standby
@@ -493,6 +500,13 @@ def main():
         return 2
     fixing = False
     try:
+        if device:
+            # The address may have gone to another TV since: the same refusal as disable.sh.
+            answer = recovery.shell(dev, "getprop ro.product.device")
+            if answer != device:
+                sys.stderr.write(f"refusing {list_path}: it is for {device}, and this TV says it is "
+                                 f"{answer or '(no answer)'}. Check TV_HOST. Nothing was checked or changed.\n")
+                return 2
         installed, disabled, home, back_on, gone, home_drifted, expected = inspect(dev, listed,
                                                                                    preferred)
         if preferred and preferred not in installed:
@@ -531,9 +545,20 @@ def main():
             # --fix disabled the new names without recording them for restore.sh.
             host = (os.environ.get("TV_HOST") or "").strip()
             path = recovery.find_record(list_path, host)
-            if path.exists():
+            record = recovery.load_record(path) if path.exists() else None
+            if back_on and (record is None or recovery.restored_marker(path).exists()):
+                why = ("the recovery record for this TV and list has already been restored" if record else
+                       "there is no recovery record for this TV and list")
+                sys.stderr.write(f"{why}, so nothing was changed on the TV: restore.sh could not put back "
+                                 f"what --fix disables. Run tools/disable.sh {list_path}, which records the "
+                                 f"TV first.\n")
+                for tag, other in ([] if record else recovery.records_under_other_addresses(list_path, path)):
+                    sys.stderr.write(f"a record for this same list is under {tag}: {other}. If this is that TV "
+                                     f"on a new address, move it to {path} instead.\n")
+                return 2
+            if record:
                 try:
-                    recovery.extend_record(path, recovery.load_record(path), listed, installed, disabled)
+                    recovery.extend_record(path, record, listed, installed, disabled)
                 except OSError as e:
                     sys.stderr.write(f"could not update the recovery record ({e}), so nothing was "
                                      f"changed on the TV: without it, restore.sh would leave what "

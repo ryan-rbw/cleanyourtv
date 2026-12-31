@@ -54,6 +54,10 @@ class Fail(Exception):
 def answer(command):
     if command == "pm list packages":
         return "".join(f"package:{name}\n" for name in state["installed"])
+    if command == "pm list packages -e --user 0":
+        off = set(state["disabled"]) | {c.split()[-1] for c in state["commands"] if c.startswith("pm disable-user ")}
+        # `android` itself is always enabled: a TV never lists nothing.
+        return "package:android\n" + "".join(f"package:{name}\n" for name in state["installed"] if name not in off)
     if command == "pm list packages -d":
         return "".join(f"package:{name}\n" for name in state["disabled"])
     # Only the HOME query: the input/Settings handler guard asks the same command for other intents.
@@ -121,6 +125,13 @@ def main():
 if __name__ == "__main__":
     sys.exit(main())
 '''
+
+
+def assert_status(test, result, sent):
+    """0 when every listed package went to the TV, 3 (not complete) when a guard kept one back."""
+    listed = [line.split("#")[0].strip() for line in Path(test.list_path).read_text().splitlines()]
+    kept = [name for name in listed if name and f"pm disable-user --user 0 {name}" not in sent]
+    test.assertEqual(result.returncode, 3 if kept else 0, f"kept back: {kept}\n{test.output(result)}")
 
 
 class HomeGuardTest(unittest.TestCase):
@@ -204,7 +215,7 @@ class HomeGuardTest(unittest.TestCase):
             with self.subTest(entry=entry):
                 self.tv()
                 result, sent = self.disable(entry)
-                self.assertEqual(result.returncode, 0, self.output(result))
+                assert_status(self, result, sent)
                 self.assertNotIn(f"pm disable-user --user 0 {STOCK}", sent,
                                  "the only Home the TV has must not be disabled")
                 self.assertEqual(sent[:2], ["pm disable-user --user 0 com.example.before",
@@ -218,7 +229,7 @@ class HomeGuardTest(unittest.TestCase):
                 self.tv(installed=["com.example.before", "com.example.after", STOCK, CUSTOM],
                         home=f"{CUSTOM}/.MainActivity", claims=[CUSTOM, STOCK])
                 result, sent = self.disable(entry)
-                self.assertEqual(result.returncode, 0, self.output(result))
+                assert_status(self, result, sent)
                 self.assertIn(f"pm disable-user --user 0 {STOCK}", sent)
 
     def test_a_list_that_disables_every_home_keeps_the_owner(self):
@@ -227,7 +238,7 @@ class HomeGuardTest(unittest.TestCase):
             with self.subTest(entry=entry):
                 self.tv(installed=["com.example.before", STOCK, CUSTOM], claims=[STOCK, CUSTOM])
                 result, sent = self.disable(entry)
-                self.assertEqual(result.returncode, 0, self.output(result))
+                assert_status(self, result, sent)
                 self.assertNotIn(f"pm disable-user --user 0 {STOCK}", sent,
                                  "the app that owns Home stays enabled")
                 self.assertIn(f"pm disable-user --user 0 {CUSTOM}", sent,
@@ -243,7 +254,7 @@ class HomeGuardTest(unittest.TestCase):
                                    "com.android.tv.settings"],
                         claims=[STOCK, wizard, "com.android.tv.settings"])
                 result, sent = self.disable(entry)
-                self.assertEqual(result.returncode, 0, self.output(result))
+                assert_status(self, result, sent)
                 self.assertNotIn(f"pm disable-user --user 0 {STOCK}", sent,
                                  "the setup wizard is not a launcher to fall back on")
                 self.assertIn(f"Skipping {STOCK}", self.output(result))
@@ -258,7 +269,7 @@ class HomeGuardTest(unittest.TestCase):
                 self.tv(claims=[STOCK, "com.tcl.keycustomfunctionservice/.FallbackHome",
                                 "com.android.tv.settings/.system.FallbackHome"])
                 result, sent = self.disable(entry)
-                self.assertEqual(result.returncode, 0, self.output(result))
+                assert_status(self, result, sent)
                 self.assertNotIn(f"pm disable-user --user 0 {STOCK}", sent,
                                  "a vendor fallback is not a launcher to fall back on")
                 self.assertIn(f"Skipping {STOCK}", self.output(result))
@@ -273,7 +284,7 @@ class HomeGuardTest(unittest.TestCase):
                 with self.subTest(entry=entry, factory=factory):
                     self.tv(claims=[factory, STOCK, "com.android.tv.settings/.system.FallbackHome"])
                     result, sent = self.disable(entry)
-                    self.assertEqual(result.returncode, 0, self.output(result))
+                    assert_status(self, result, sent)
                     self.assertNotIn(f"pm disable-user --user 0 {STOCK}", sent,
                                      "a factory test app is not a launcher to fall back on")
                     self.assertIn(f"Skipping {STOCK}", self.output(result))
@@ -284,7 +295,7 @@ class HomeGuardTest(unittest.TestCase):
             with self.subTest(entry=entry):
                 self.tv(claims_fail=True)
                 result, sent = self.disable(entry)
-                self.assertEqual(result.returncode, 0, self.output(result))
+                assert_status(self, result, sent)
                 self.assertNotIn(f"pm disable-user --user 0 {STOCK}", sent)
 
     def test_a_firmware_without_cmd_package_still_finds_home(self):
@@ -298,7 +309,7 @@ class HomeGuardTest(unittest.TestCase):
                         home_process="  mHomeProcess: ProcessRecord{52f4a5c8 2f4b:"
                                      + STOCK + "/u0a56}")
                 result, sent = self.disable(entry)
-                self.assertEqual(result.returncode, 0, self.output(result))
+                assert_status(self, result, sent)
                 self.assertNotIn(f"pm disable-user --user 0 {STOCK}", sent,
                                  "Home was readable from dumpsys, so the guard must still run")
                 self.assertIn(f"Skipping {STOCK}", self.output(result))
@@ -310,7 +321,7 @@ class HomeGuardTest(unittest.TestCase):
             with self.subTest(entry=entry):
                 self.tv(home="/system/bin/sh: cmd: not found", home_process="")
                 result, sent = self.disable(entry)
-                self.assertEqual(result.returncode, 0, self.output(result))
+                assert_status(self, result, sent)
                 self.assertIn("Could not tell which app owns Home", self.output(result))
 
     def test_force_disables_the_owner(self):
@@ -318,7 +329,7 @@ class HomeGuardTest(unittest.TestCase):
             with self.subTest(entry=entry):
                 self.tv()
                 result, sent = self.disable(entry, {"FORCE_HOME": "1"})
-                self.assertEqual(result.returncode, 0, self.output(result))
+                assert_status(self, result, sent)
                 self.assertIn(f"pm disable-user --user 0 {STOCK}", sent)
 
     def test_the_guard_does_not_touch_a_list_without_the_owner(self):
@@ -328,7 +339,7 @@ class HomeGuardTest(unittest.TestCase):
                 self.tv(installed=["com.example.before", "com.example.after", STOCK, CUSTOM],
                         home=f"{CUSTOM}/.MainActivity", claims=[CUSTOM, STOCK])
                 result, sent = self.disable(entry)
-                self.assertEqual(result.returncode, 0, self.output(result))
+                assert_status(self, result, sent)
                 self.assertIn(f"pm disable-user --user 0 {STOCK}", sent)
                 self.assertNotIn("Skipping", self.output(result))
 
@@ -341,7 +352,7 @@ class HomeGuardTest(unittest.TestCase):
             with self.subTest(entry=entry):
                 self.tv(home="android", claims=[STOCK, "com.android.tv.settings"])
                 result, sent = self.disable(entry)
-                self.assertEqual(result.returncode, 0, self.output(result))
+                assert_status(self, result, sent)
                 self.assertNotIn(f"pm disable-user --user 0 {STOCK}", sent,
                                  "the chooser answer must not switch the Home guard off")
                 self.assertIn(f"Skipping {STOCK}", self.output(result))
@@ -353,7 +364,7 @@ class HomeGuardTest(unittest.TestCase):
             with self.subTest(entry=entry):
                 self.tv(home="android", claims=[STOCK, CUSTOM])
                 result, sent = self.disable(entry)
-                self.assertEqual(result.returncode, 0, self.output(result))
+                assert_status(self, result, sent)
                 out = " ".join(self.output(result).split())
                 self.assertIn("Home has no default on this TV", out)
                 self.assertNotIn("named one", out)
@@ -363,14 +374,14 @@ class HomeGuardTest(unittest.TestCase):
             with self.subTest(entry=entry):
                 self.tv(home_fails=True)
                 result, sent = self.disable(entry)
-                self.assertEqual(result.returncode, 0, self.output(result))
+                assert_status(self, result, sent)
                 self.assertNotIn(f"pm disable-user --user 0 {STOCK}", sent)
                 self.assertIn(f"Skipping {STOCK}", self.output(result))
 
     def test_failed_resolve_discards_partial_output(self):
         self.tv(home_fails=True, failed_output="com.example.partial/.Home\n")
         result, sent = self.disable("sh")
-        self.assertEqual(result.returncode, 0, self.output(result))
+        assert_status(self, result, sent)
         self.assertNotIn(f"pm disable-user --user 0 {STOCK}", sent)
         self.assertIn("Skipping", result.stderr)
 
@@ -378,7 +389,7 @@ class HomeGuardTest(unittest.TestCase):
         for entry in self.entries():
             self.tv(home="No activity found")
             result, sent = self.disable(entry)
-            self.assertEqual(result.returncode, 0, self.output(result))
+            assert_status(self, result, sent)
             self.assertNotIn(f"pm disable-user --user 0 {STOCK}", sent)
 
     def test_empty_resolve_still_keeps_the_only_launcher(self):
@@ -386,7 +397,7 @@ class HomeGuardTest(unittest.TestCase):
             with self.subTest(entry=entry):
                 self.tv(home="")
                 result, sent = self.disable(entry)
-                self.assertEqual(result.returncode, 0, self.output(result))
+                assert_status(self, result, sent)
                 self.assertNotIn(f"pm disable-user --user 0 {STOCK}", sent)
 
     def test_chooser_with_an_unlisted_launcher_lets_the_list_through(self):
@@ -395,7 +406,7 @@ class HomeGuardTest(unittest.TestCase):
                 self.tv(installed=["com.example.before", "com.example.after", STOCK, CUSTOM],
                         home="android", claims=[STOCK, CUSTOM])
                 result, sent = self.disable(entry)
-                self.assertEqual(result.returncode, 0, self.output(result))
+                assert_status(self, result, sent)
                 self.assertIn(f"pm disable-user --user 0 {STOCK}", sent)
                 self.assertNotIn("Skipping", self.output(result))
 
@@ -404,7 +415,7 @@ class HomeGuardTest(unittest.TestCase):
             with self.subTest(entry=entry):
                 self.tv(home="android", claims=[STOCK, "com.tcl.keycustomfunctionservice/.FallbackHome"])
                 result, sent = self.disable(entry)
-                self.assertEqual(result.returncode, 0, self.output(result))
+                assert_status(self, result, sent)
                 self.assertNotIn(f"pm disable-user --user 0 {STOCK}", sent)
 
     def test_no_owner_and_no_claimants_keeps_known_launchers(self):
@@ -414,7 +425,7 @@ class HomeGuardTest(unittest.TestCase):
             with self.subTest(entry=entry):
                 self.tv(home_fails=True, claims_fail=True)
                 result, sent = self.disable(entry)
-                self.assertEqual(result.returncode, 0, self.output(result))
+                assert_status(self, result, sent)
                 self.assertNotIn(f"pm disable-user --user 0 {STOCK}", sent)
                 self.assertNotIn("pm disable-user --user 0 com.mitv.tvhome", sent)
                 self.assertIn("pm disable-user --user 0 com.example.before", sent)
@@ -427,7 +438,7 @@ class HomeGuardTest(unittest.TestCase):
             with self.subTest(entry=entry):
                 self.tv(home="android", claims=["com.duokan.factorytest/.FactoryLauncher", STOCK])
                 result, sent = self.disable(entry)
-                self.assertEqual(result.returncode, 0, self.output(result))
+                assert_status(self, result, sent)
                 self.assertNotIn(f"pm disable-user --user 0 {STOCK}", sent,
                                  "a factory test app is not a launcher to fall back on")
                 self.assertIn(f"Skipping {STOCK}", self.output(result))
@@ -440,7 +451,7 @@ class HomeGuardTest(unittest.TestCase):
             with self.subTest(entry=entry):
                 self.tv(home="/system/bin/sh: cmd: not found", home_process="  mHomeProcess: null\n")
                 result, sent = self.disable(entry)
-                self.assertEqual(result.returncode, 0, self.output(result))
+                assert_status(self, result, sent)
                 self.assertNotIn(f"pm disable-user --user 0 {STOCK}", sent)
                 self.assertIn(f"Skipping {STOCK}", self.output(result))
                 self.assertIn("Could not tell which app owns Home", self.output(result))
@@ -454,7 +465,7 @@ class HomeGuardTest(unittest.TestCase):
                         home="/system/bin/sh: cmd: not found", home_process="",
                         claims=[STOCK, CUSTOM])
                 result, sent = self.disable(entry)
-                self.assertEqual(result.returncode, 0, self.output(result))
+                assert_status(self, result, sent)
                 self.assertIn(f"pm disable-user --user 0 {STOCK}", sent)
                 self.assertNotIn("Skipping", self.output(result))
 
@@ -465,7 +476,7 @@ class HomeGuardTest(unittest.TestCase):
                 self.tv(home="/system/bin/sh: cmd: not found", claims_fail=True,
                         home_process="  mHomeProcess: ProcessRecord{52f4a5c8 2f4b:" + STOCK + "/u0a56}")
                 result, sent = self.disable(entry)
-                self.assertEqual(result.returncode, 0, self.output(result))
+                assert_status(self, result, sent)
                 self.assertNotIn(f"pm disable-user --user 0 {STOCK}", sent)
                 self.assertIn(f"Skipping {STOCK}", self.output(result))
                 self.assertNotIn("Could not tell which app owns Home", self.output(result))
@@ -475,13 +486,13 @@ class HomeGuardTest(unittest.TestCase):
             with self.subTest(entry=entry):
                 self.tv(home="android", claims_fail=True)
                 result, sent = self.disable(entry, {"FORCE_HOME": "1"})
-                self.assertEqual(result.returncode, 0, self.output(result))
+                assert_status(self, result, sent)
                 self.assertIn(f"pm disable-user --user 0 {STOCK}", sent)
 
     def test_the_skipped_launcher_stays_in_the_recovery_record(self):
         self.tv()
         result, sent = self.disable("sh")
-        self.assertEqual(result.returncode, 0, self.output(result))
+        assert_status(self, result, sent)
         record = next((self.home / ".cleanyourtv").glob("recovery-*.json"))
         self.assertEqual(json.loads(record.read_text())["packages"][STOCK], "enabled")
 

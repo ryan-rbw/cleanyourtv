@@ -46,7 +46,7 @@ SCREENSHOT_WANTED = {
     "dock_glass", "dock_opacity", "dock_row", "dock_title", "fade_rows", "festival_until", "fill_dock",
     "focus_overshoot", "glow_style", "greeting", "greeting_name", "handle_view_inputs", "hidden_apps",
     "icon_only_buttons", "icon_only_inputs", "input_action", "input_key_keycodes", "input_sources",
-    "input_uri_scheme", "key_filter", "launch_actions", "launcher_settings_button", "library_apps",
+    "input_tiles", "input_uri_scheme", "key_filter", "launch_actions", "launcher_settings_button", "library_apps",
     "library_button", "live_tv_action", "lunar_utc_offset", "live_tv_input_id", "live_tv_package", "module_cards",
     "race_calendar", "reduced_motion", "reorder_button", "restore_key_services", "rows_below_dock",
     "settings_fallback_components", "settings_key_keycodes", "settings_key_scancodes", "power_menu_via_settings", "shamsi_date",

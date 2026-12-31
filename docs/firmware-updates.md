@@ -39,7 +39,8 @@ when Wireless debugging is toggled.
 It exits with `0` when the TV still matches the list, `1` when something drifted, and `2` when it
 could not check at all: the TV did not answer, nobody accepted the "Allow USB debugging?" prompt in
 time, the list path is not there, the list disables Android's core packages, or, under `--fix`, the
-recovery record for this TV and list cannot be read or updated (nothing is changed on the TV then).
+recovery record for this TV and list is missing, already restored, or cannot be read or updated (nothing is
+changed on the TV then).
 A set that cannot say which app owns Home exits 2 as well: `cmd package` does not exist before
 Android 7, and when `dumpsys activity` names no Home process either, the run has no report to make
 and changes nothing ([#795](https://github.com/Gathin23/cleanyourtv/issues/795)). Those sets are read
@@ -70,7 +71,8 @@ every run exits 2: run the check by hand after an update instead, with ADB opene
 `--fix` reapplies the list to what drifted: it switches Home to the launcher the list does not
 disable (pass a package as the second argument if you run a fork), then disables the listed packages
 that came back, and reads the TV back to confirm both. It never writes a recovery record of its own,
-because only the first run's record holds the state from before cleanup. When there is one, `--fix`
+because only the first run's record holds the state from before cleanup. Without one it disables
+nothing and names `tools/disable.sh`, which records first. With one, `--fix`
 first adds to it what a second `tools/disable.sh` run would (names the list gained, and a package that
 was not installed then and is installed and enabled now), so `tools/restore.sh` still returns the TV
 to stock afterwards. Home is fixed first; if no launcher is left to take it, `--fix` changes nothing

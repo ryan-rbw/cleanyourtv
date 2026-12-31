@@ -19,6 +19,9 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 STOCK_HOME = "com.google.android.tvlauncher/.MainActivity"
 NEW_HOME = "com.gathin.tvhome/.MainActivity"
+# What a TV answers when Home has no default (recovery.is_chooser, docs/TROUBLESHOOTING.md): a component,
+# not the bare word "android" this stub used to give, which hid that the script never matched it.
+CHOOSER = "android/com.android.internal.app.ResolverActivity"
 FOREIGN_HOME = "com.unknown.oem.launcher/.Home"
 
 # Stands in for tools/tv.py: a TV that answers shell commands and keeps the state the script changes.
@@ -56,6 +59,13 @@ def run(command):
     # against fake pm and dumpsys in test_launcher_min_sdk; here only the handover is under test.
     if "pm revoke" in command and "WRITE_SECURE_SETTINGS" in command:
         return "secure-settings-revoked\n"
+    if "pm list packages" in command:
+        if state["no_packages"]:
+            return ""
+        names = [STOCK.split("/")[0], NEW.split("/")[0]]
+        if " -d" in command:
+            names = names[:1] if state["stock_disabled"] else []
+        return "".join("package:%s\n" % name for name in names)
     if "am start" in command:
         if state["start_fails"]:
             return ("Starting: Intent { cmp=com.gathin.tvhome/.MainActivity }\n"
@@ -66,6 +76,19 @@ def run(command):
         if state["disable_fails"]:
             return "Error: java.lang.SecurityException\n"
         state["stock_disabled"] = True
+        state["recovery_file_at_disable"] = any(
+            name.startswith("cleanyourtv-handover-") for name in os.listdir(os.environ["HOME"]))
+        if state["signal_at_disable"]:
+            save()
+            if state["output_gone"]:   # wait until the test has closed its end of the output
+                import time
+                open(os.environ["FAKE_TV_STATE"] + ".close", "w").close()
+                while not os.path.exists(os.environ["FAKE_TV_STATE"] + ".closed"):
+                    time.sleep(0.02)
+            os.kill(int(os.environ["INSTALLER_PID"]), state["signal_at_disable"])
+        if state["lose_disable_answer"]:
+            state["lose_disable_answer"] = False
+            raise LinkLost()
         if state["drop_after_handover"]:
             state["link_lost"] = True
         return ""
@@ -99,20 +122,44 @@ def run(command):
         # A second registered HOME app ties with ours and no default is set, so resolve-activity
         # answers with Android's chooser even though set-home-activity succeeded (#4068).
         if state["second_home"] and state["home"] == NEW:
-            return "android\n"
+            return CHOOSER + "\n"
         # An unknown third-party launcher owns Home: initial detection cannot match a known stock
         # launcher and must refuse with the candidates listed (#3471).
         if state["foreign_home"]:
             return FOREIGN + "\n"
         # A disabled package is not a HOME candidate, so the answer falls back to the chooser.
         if state["stock_disabled"] and state["home"] == STOCK:
-            return "android\n"
+            return CHOOSER + "\n"
         return state["home"] + "\n"
     return ""
 
 
+class Device:
+    """What recovery.py gets from tools/tv.py: the same simulated TV, over its shell()."""
+
+    def shell(self, command, **_):
+        state["commands"].append(command)
+        return run(command)
+
+    def close(self):
+        save()
+
+
+def run_recovery(args):
+    sys.path.insert(0, os.environ["REPO_TOOLS"])
+    import recovery
+    recovery.reach = Device
+    sys.argv = args
+    try:
+        return recovery.main()
+    finally:
+        save()
+
+
 def main():
     args = [a for a in sys.argv[1:] if a != "-I"]
+    if any(a.endswith("recovery.py") for a in args):
+        return run_recovery(args)
     if any(a.endswith("b64push.py") for a in args):
         print("pushed")
         return 0
@@ -137,7 +184,7 @@ def main():
 
 
 sys.exit(main())
-'''.replace("STOCK", repr(STOCK_HOME)).replace("NEW", repr(NEW_HOME)).replace("FOREIGN", repr(FOREIGN_HOME))
+'''.replace("CHOOSER", repr(CHOOSER)).replace("STOCK", repr(STOCK_HOME)).replace("NEW", repr(NEW_HOME)).replace("FOREIGN", repr(FOREIGN_HOME))
 
 
 class HandoverTest(unittest.TestCase):
@@ -160,11 +207,14 @@ class HandoverTest(unittest.TestCase):
         fake = self.base / "fake_tv.py"
         fake.write_text(FAKE_TV)
         client = tools / "venv" / "bin" / "python"
-        client.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{fake}" "$@"\n')
+        client.write_text(f'#!/bin/sh\nexport INSTALLER_PID="$PPID"\nexec "{sys.executable}" "{fake}" "$@"\n')
         client.chmod(0o755)
         self.state_path = self.base / "tv-state.json"
         self.home = self.base / "home"
         self.home.mkdir()
+
+    def command(self):
+        return ["bash", str(self.launcher / "build-and-install.sh")]
 
     def handover(self, env_extra=None, **overrides):
         state = {
@@ -179,6 +229,11 @@ class HandoverTest(unittest.TestCase):
             "link_lost": False,
             "second_home": False,
             "foreign_home": False,
+            "lose_disable_answer": False,
+            "signal_at_disable": 0,
+            "output_gone": False,
+            "recovery_file_at_disable": False,
+            "no_packages": False,
             "commands": [],
         }
         state.update(overrides)
@@ -186,18 +241,18 @@ class HandoverTest(unittest.TestCase):
         env = {k: v for k, v in os.environ.items()
                if k not in ("STOCK_LAUNCHER", "INPUT_KEY_SERVICE", "HOME_KEY_SERVICE", "RESTORE_KEY_SERVICES")}
         env.update(TV_HOST="192.168.1.50", FAKE_TV_STATE=str(self.state_path),
-                   HOME=str(self.home), JAVA_HOME=str(self.base / "java"),
+                   HOME=str(self.home), REPO_TOOLS=str(ROOT / "tools"), JAVA_HOME=str(self.base / "java"),
                    ANDROID_HOME=str(self.base / "android-sdk"))
         env.update(env_extra or {})
         if os.name != "posix" or not shutil.which("bash"):
             raise unittest.SkipTest("build-and-install.sh is a POSIX script; it needs bash")
-        result = subprocess.run(
-            ["bash", str(self.launcher / "build-and-install.sh")],
-            cwd=self.launcher, env=env, capture_output=True, text=True, timeout=180,
-        )
+        result = self.execute(env)
         with open(self.state_path) as f:
             state = json.load(f)
         return result, state
+
+    def execute(self, env):
+        return subprocess.run(self.command(), cwd=self.launcher, env=env, capture_output=True, text=True, timeout=180)
 
     def record(self):
         files = list(self.home.glob("cleanyourtv-handover-*.txt"))

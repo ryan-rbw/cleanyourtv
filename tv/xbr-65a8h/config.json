@@ -1,0 +1,21 @@
+{
+  "dock_apps": [
+    "com.netflix.ninja",
+    "com.google.android.youtube.tv",
+    "com.spotify.tv.android",
+    "org.jellyfin.androidtv"
+  ],
+  "live_tv_package": "com.sony.dtv.tvx",
+  "background_color": "#000000",
+  "wallpaper": true,
+  "home_idle_clock_minutes": 5,
+  "clock_wallpaper": true,
+  "clock_glow": false,
+  "fill_dock": false,
+  "wallpaper_rotation_minutes": 10,
+  "wallpaper_order": "shuffle",
+  "wallpaper_true_color": true,
+  "clock_wallpaper_dim": 40,
+  "ambient_glow": false,
+  "columns": 6
+}

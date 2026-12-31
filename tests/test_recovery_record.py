@@ -64,6 +64,28 @@ class Device:
         pass
 
 
+def after_batch(command):
+    """What a script reads back once its batch ran: the state with the commands sent so far applied."""
+    off, home = list(state["disabled"]), state["home"]
+    for line in state["commands"]:
+        name = line.split()[-1]
+        if line.startswith("pm disable-user "):
+            off.append(name)
+        elif line.startswith("pm enable "):
+            off = [p for p in off if p != name]
+        elif line.startswith("cmd package set-home-activity "):
+            # The TV's shell resolves a $(... <package> | tail -n 1) to that package's activity.
+            home = line.split(" | tail")[0].split()[-1] + "/.MainActivity" if "$(" in line else name.strip("'")
+    if command.startswith("pm list packages -e"):
+        # `android` itself is always enabled: a TV never lists nothing.
+        return "package:android\n" + "".join(f"package:{name}\n" for name in state["installed"] if name not in off)
+    if command.startswith("pm list packages -d"):
+        return "".join(f"package:{name}\n" for name in off)
+    if "resolve-activity" in command:
+        return (home or "") + "\n"
+    return answer(command)
+
+
 def connect():
     if state.get("unreachable"):
         raise ConnectionError("could not connect to 192.168.1.50:5555")
@@ -83,6 +105,8 @@ def main():
             if line and not line.startswith("#"):
                 state["commands"].append(line)
         save()
+    elif args:
+        print(after_batch(args[-1]), end="")
     return 0
 
 

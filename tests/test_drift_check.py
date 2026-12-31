@@ -16,6 +16,8 @@ import sys
 import tempfile
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_recovery_commands_needs_host as records  # noqa: E402  (its record helpers, not its tests)
 
 ROOT = Path(__file__).resolve().parents[1]
 STOCK = "com.google.android.tvlauncher"
@@ -46,7 +48,10 @@ def save():
 def answer(command):
     if command == "pm list packages":
         return "".join(f"package:{name}\n" for name in state["installed"])
-    if command == "pm list packages -d":
+    if command == "pm list packages -e --user 0":
+        # `android` itself is always enabled: a TV never lists nothing.
+        return "package:android\n" + "".join(f"package:{name}\n" for name in state["installed"] if name not in state["disabled"])
+    if command.startswith("pm list packages -d"):
         return "".join(f"package:{name}\n" for name in state["disabled"])
     if command.startswith("dumpsys wifi"):
         return state.get("wifi", "")
@@ -87,11 +92,15 @@ def apply(command):
         # A firmware that pins a package ignores the command, like some OEM builds do.
         if name not in state["disabled"] and name not in state.get("pinned", []):
             state["disabled"].append(name)
+    elif command.startswith("pm enable "):
+        state["disabled"] = [name for name in state["disabled"] if name != command.split()[-1]]
     elif command.startswith("cmd package set-home-activity --user 0 "):
         # Some firmware answers the switch and keeps Home where it was (the Chromecast with Google TV
         # 4K list records it); home_locked plays that firmware.
         if not state.get("home_locked"):
-            state["home"] = command.split()[-1]
+            # The TV's shell resolves a $(... <package> | tail -n 1) to that package's activity.
+            state["home"] = (command.split(" | tail")[0].split()[-1] + "/.MainActivity" if "$(" in command
+                             else command.split()[-1].strip("'"))
     save()
 
 
@@ -120,12 +129,26 @@ def main():
             line = line.strip()
             if line and not line.startswith("#"):
                 apply(line)
+    elif args:
+        print(answer(args[-1]), end="")
     return 0
 
 
 if __name__ == "__main__":
     sys.exit(main())
 '''
+
+
+def seed_record(home, list_path):
+    """The recovery record a tools/disable.sh run leaves, which check.py --fix asks for."""
+    packages = [line.split("#")[0].strip() for line in Path(list_path).read_text(encoding="utf-8").splitlines()]
+    folder = Path(home) / ".cleanyourtv"
+    if folder.exists():
+        return
+    folder.mkdir()
+    record = records.record_for(list_path, records.ADDRESS)
+    record["packages"] = {name: "enabled" for name in packages if name}
+    (folder / f"recovery-{records.ADDRESS}-{records.digest(list_path)}.json").write_text(json.dumps(record))
 
 
 class DriftCheckTest(unittest.TestCase):
@@ -166,7 +189,9 @@ class DriftCheckTest(unittest.TestCase):
         state.update(overrides)
         self.state_path.write_text(json.dumps(state))
 
-    def run_check(self, *args, env=None):
+    def run_check(self, *args, env=None, seed=True):
+        if seed and "--fix" in args and self.list_path.exists():
+            seed_record(self.home, self.list_path)
         env = dict(dict(os.environ, TV_HOST="192.168.1.50", HOME=str(self.home),
                         FAKE_TV_STATE=str(self.state_path)), **(env or {}))
         return subprocess.run(
@@ -270,12 +295,14 @@ class DriftCheckTest(unittest.TestCase):
 
     def test_fix_leaves_the_recovery_record_alone(self):
         # Undo still means undo: --fix re-disables packages the record already describes, so it must
-        # not write a record of its own that would make restore.sh enable everything afterwards.
+        # not change what the record says about them.
         self.tv(disabled=[STOCK])
+        seed_record(self.home, self.list_path)
+        path = next((self.home / ".cleanyourtv").glob("*.json"))
+        before = path.read_text()
         self.assertEqual(self.run_check("--fix", str(self.list_path)).returncode, 0)
-        records = list((self.home / ".cleanyourtv").glob("*.json")) \
-            if (self.home / ".cleanyourtv").exists() else []
-        self.assertEqual(records, [])
+        self.assertEqual(list((self.home / ".cleanyourtv").glob("*.json")), [path])
+        self.assertEqual(path.read_text(), before)
 
     def test_home_on_a_stock_launcher_the_list_leaves_out_is_drift(self):
         # The case that prompted #359: build-and-install.sh disables the stock launcher, so no list

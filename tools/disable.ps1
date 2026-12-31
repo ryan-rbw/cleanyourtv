@@ -4,6 +4,10 @@
 #
 # Usage: tools\disable.ps1 -TvHost 192.168.1.50 examples\xiaomi-mi-tv-4a\debloat.txt
 # The list path is taken as typed: a folder like "tv [old]" needs no backtick escaping.
+#
+# A list can name the one TV it is for with a line `# requires-device: <ro.product.device>`, as in disable.sh.
+# Exit status, as disable.sh: 0 done and confirmed; 3 not complete (a safety check left listed packages on)
+# or not confirmed by the TV; 1 refused, or the TV left a package enabled.
 param(
     [Parameter(Mandatory = $true, Position = 0)][string]$List,
     [string]$TvHost = $env:TV_HOST
@@ -62,12 +66,28 @@ if (-not $pkgs -or $pkgs.Count -eq 0) {
 # (com.cltv.mal, com.mediatek.tis / tv.service / tv.agent) is guarded too (#1578, a Haier boot loop).
 # Protect the exact SDK sandbox package (#2557); the reported boot-failure cause is unconfirmed.
 # And com.android.location.fused: a TCL 43S5400A (V325) boot-looped into recovery with only it off (#2803).
-$coreRe = '^(android|android\.ext\.(services|shared)|com\.(google\.)?android\.sdksandbox|com\.android\.location\.fused|com\.android\.systemui|com\.android\.shell|com\.android\.phone|com\.android\.settings|com\.android\.tv\.settings|com\.(google\.)?android\.(permissioncontroller|packageinstaller|ext\.services|ext\.shared|modulemetadata)|com\.google\.android\.overlay\.modules.*|com\.android\.providers\..*|com\.cltv\.mal|com\.mediatek\.(tis|tv\.service|tv\.agent))$'
+$coreRe = '^(android|android\.ext\.(services|shared)|com\.(google\.)?android\.sdksandbox|com\.android\.location\.fused|com\.android\.systemui|com\.android\.shell|com\.android\.phone|com\.android\.settings|com\.android\.tv\.settings|com\.(google\.)?android\.(permissioncontroller|packageinstaller|ext\.services|ext\.shared|modulemetadata)|com\.(google\.)?android\.networkstack(\..*)?|com\.google\.android\.overlay\.modules.*|com\.android\.providers\..*|com\.cltv\.mal|com\.mediatek\.(tis|tv\.service|tv\.agent))$'
 $coreOk = '^com\.android\.providers\.(calendar|contacts|userdictionary|blockednumber)$'
 $core = @($pkgs | Where-Object { $_ -cmatch $coreRe -and $_ -cnotmatch $coreOk })
 if ($core.Count -gt 0) {
     throw "refusing ${List}: it disables core Android or TV middleware packages, and without them the TV may not boot again (#884, #1578): $($core -join ', '). Take these lines out of the list (or comment them) and run it again. Nothing was changed on the TV."
 }
+# The TV this list is for, when it names one (disable.sh).
+$need = @(Get-Content -LiteralPath $List | Where-Object { $_ -match '^\s*#\s*requires-device:' })
+if ($need.Count -gt 0) {
+    $wantDevice = ($need -join ' ' -replace '^\s*#\s*requires-device:', '').Trim()
+    if ($wantDevice -notmatch '^[A-Za-z0-9_.-]+$') {
+        throw "refusing ${List}: its requires-device line has to hold one ro.product.device value. Nothing was changed on the TV."
+    }
+    $ErrorActionPreference = 'Continue'
+    $gotDevice = ((& $py -I (Join-Path $repo 'tools\tv.py') 'getprop ro.product.device' 2>$null) -join '').Trim()
+    if ($LASTEXITCODE -ne 0) { $gotDevice = '' }
+    $ErrorActionPreference = 'Stop'
+    if ($gotDevice -cne $wantDevice) {
+        throw "refusing ${List}: it is for $wantDevice, and this TV says it is $(if ($gotDevice) { $gotDevice } else { '(no answer)' }). Check -TvHost. Nothing was changed on the TV."
+    }
+}
+$listedCount = @($pkgs).Count   # before the safety checks below take any out
 # A Wi-Fi network saved during the first-run wizard belongs to setupwraith, and Android deletes it when
 # setupwraith is disabled. Skip it while it owns the saved network; `$env:FORCE_SETUPWRAITH=1` overrides.
 $setup = 'com.google.android.tungsten.setupwraith'
@@ -304,9 +324,10 @@ if ($batchExit -ne 0) {
 # packages only, so one that is not on this TV, or that the factory had already disabled, is never named.
 # Ask for user 0, the user the batch disables for: on Android 14 a plain `pm list packages` merges the
 # answers of every user, and a second Google TV profile (another Android user) keeps its own enabled copy
-# of each package. A listed package still enabled fails the run; a read that fails or lists nothing only
-# says the check did not run. Packages a guard above skipped are out of $pkgs already.
+# of each package. A listed package still enabled fails the run; a read that fails or lists nothing
+# ends the run with 3, not 0. Packages a guard above skipped are out of $pkgs already.
 $stillOn = @()
+$unverified = $false
 if ($pkgs.Count -gt 0) {
     # Windows PowerShell turns redirected stderr into an error that 'Stop' would throw (see getprop).
     $ErrorActionPreference = 'Continue'
@@ -319,6 +340,7 @@ if ($pkgs.Count -gt 0) {
         $enabled = @($answer | ForEach-Object { if ("$_".Trim() -match '^package:(\S+)') { $Matches[1] } })
     }
     if ($enabled.Count -eq 0) {
+        $unverified = $true
         Write-Warning "Could not check which listed packages are still enabled: tv.py failed, or the TV listed no package for 'pm list packages -e --user 0'. Compare 'pm list packages -d --user 0' with the list by hand."
     } else {
         $stillOn = @($pkgs | Where-Object { $enabled -contains $_ } | Select-Object -Unique)
@@ -338,3 +360,8 @@ if ($batchExit -ne 0) { throw "tv.py --batch failed (exit code $batchExit): the 
 # Last, so the warnings above are printed either way: a listed package the TV left enabled fails the
 # run, as in disable.sh.
 if ($stillOn.Count -gt 0) { exit 1 }
+if (@($pkgs).Count -ne $listedCount) {
+    Write-Warning 'Not complete: a safety check left listed packages on (each "Skipping" line above says why).'
+    exit 3
+}
+if ($unverified) { exit 3 }

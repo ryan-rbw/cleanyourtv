@@ -1,7 +1,6 @@
 package com.gathin.tvhome;
 
 import android.accessibilityservice.AccessibilityService;
-import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.view.KeyEvent;
 import android.view.accessibility.AccessibilityEvent;
@@ -84,12 +83,9 @@ public class InputKeyService extends AccessibilityService {
                 holdAppKeys.get(event.getKeyCode()))) return true;
         if (!isInputKey(event.getKeyCode())) return false;
         if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
-            try {
-                if (needsInputsFallback(config.sourcePanelService, () -> MainActivity.openSourcePanel(this,
-                        config.sourcePanelService, config.sourcePanelAction, config.sourcePanelExtra))) {
-                    startActivity(new Intent(ACTION_VIEW_INPUTS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-                }
-            } catch (ActivityNotFoundException | SecurityException ignored) {
+            if (needsInputsFallback(config.sourcePanelService, () -> MainActivity.openSourcePanel(this,
+                    config.sourcePanelService, config.sourcePanelAction, config.sourcePanelExtra))) {
+                SafeCalls.start(this, new Intent(ACTION_VIEW_INPUTS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             }
         }
         return true;

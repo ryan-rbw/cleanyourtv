@@ -23,7 +23,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_drift_check import FAKE_TV  # noqa: E402  (the simulated TV check.py already runs against)
+from test_drift_check import FAKE_TV, seed_record  # noqa: E402  (the simulated TV check.py already runs against)
 
 ROOT = Path(__file__).resolve().parents[1]
 STOCK = "com.google.android.tvlauncher"
@@ -70,6 +70,8 @@ class CheckCommandLineTest(unittest.TestCase):
         self.state_path.write_text(json.dumps(state))
 
     def run_check(self, *args):
+        if "--fix" in args and self.list_path.exists():
+            seed_record(self.home, self.list_path)
         env = dict(os.environ, TV_HOST="192.168.1.50", HOME=str(self.home),
                    FAKE_TV_STATE=str(self.state_path))
         return subprocess.run(

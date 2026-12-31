@@ -3,6 +3,13 @@
 # Packages are disabled for user 0, never uninstalled. Undo with tools/restore.sh <same file>.
 #
 # Usage: TV_HOST=192.168.1.50 tools/disable.sh examples/xiaomi-mi-tv-4a/debloat.txt
+#
+# A list can name the one TV it is for with a line `# requires-device: <ro.product.device>`; on any other
+# TV, or one that does not say what it is, nothing is changed.
+#
+# Exit status: 0 every listed package that is on this TV is off, and the TV confirmed it; 3 the run went
+# through but is not complete: a safety check left listed packages on, or the TV did not answer the check
+# at the end; 1 refused, or the TV left a package enabled; 2 a command line it cannot use.
 set -euo pipefail
 # The name checks below use ASCII ranges such as [A-Za-z]. In a Turkish locale GNU grep and sed leave
 # i and I out of those ranges (dotted and dotless i), so every name with an i was refused and the
@@ -105,7 +112,7 @@ fi
 # Keep CORE_RE and CORE_OK the same in disable.ps1 and recovery.py (tests/test_core_packages.py).
 # Protect the exact SDK sandbox package (#2557); the reported boot-failure cause is unconfirmed.
 # And com.android.location.fused: a TCL 43S5400A (V325) boot-looped into recovery with only it off (#2803).
-CORE_RE='^(android|android\.ext\.(services|shared)|com\.(google\.)?android\.sdksandbox|com\.android\.location\.fused|com\.android\.systemui|com\.android\.shell|com\.android\.phone|com\.android\.settings|com\.android\.tv\.settings|com\.(google\.)?android\.(permissioncontroller|packageinstaller|ext\.services|ext\.shared|modulemetadata)|com\.google\.android\.overlay\.modules.*|com\.android\.providers\..*|com\.cltv\.mal|com\.mediatek\.(tis|tv\.service|tv\.agent))$'
+CORE_RE='^(android|android\.ext\.(services|shared)|com\.(google\.)?android\.sdksandbox|com\.android\.location\.fused|com\.android\.systemui|com\.android\.shell|com\.android\.phone|com\.android\.settings|com\.android\.tv\.settings|com\.(google\.)?android\.(permissioncontroller|packageinstaller|ext\.services|ext\.shared|modulemetadata)|com\.(google\.)?android\.networkstack(\..*)?|com\.google\.android\.overlay\.modules.*|com\.android\.providers\..*|com\.cltv\.mal|com\.mediatek\.(tis|tv\.service|tv\.agent))$'
 CORE_OK='^com\.android\.providers\.(calendar|contacts|userdictionary|blockednumber)$'
 CORE=$(printf '%s\n' "$PKGS" | grep -E "$CORE_RE" | grep -vE "$CORE_OK" || true)
 if [ -n "$CORE" ]; then
@@ -114,6 +121,24 @@ if [ -n "$CORE" ]; then
     echo "Take these lines out of the list (or comment them) and run it again. Nothing was changed on the TV."; } >&2
   exit 1
 fi
+# The TV this list is for, when it names one: a list is tested on one model, and the address typed may be
+# another TV's.
+if grep -qE '^[[:space:]]*#[[:space:]]*requires-device:' "$LIST"; then
+  WANT_DEVICE="$(tr -d '\r' < "$LIST" | sed -n -E 's/^[[:space:]]*#[[:space:]]*requires-device:[[:space:]]*(.*[^[:space:]])[[:space:]]*$/\1/p')"
+  if ! [[ "$WANT_DEVICE" =~ ^[A-Za-z0-9_.-]+$ ]]; then
+    echo "refusing $LIST: its requires-device line has to hold one ro.product.device value. Nothing was" \
+      "changed on the TV." >&2
+    exit 1
+  fi
+  GOT_DEVICE="$("$PY" -I tools/tv.py 'getprop ro.product.device' 2>/dev/null | tr -d '[:space:]')" || GOT_DEVICE=""
+  if [ "$GOT_DEVICE" != "$WANT_DEVICE" ]; then
+    echo "refusing $LIST: it is for $WANT_DEVICE, and this TV says it is ${GOT_DEVICE:-(no answer)}." \
+      "Check TV_HOST. Nothing was changed on the TV." >&2
+    exit 1
+  fi
+fi
+LISTED_PKGS="$PKGS"   # before the safety checks below take any out
+UNCHECKED=""          # set when one of them could not ask the TV
 # A Wi-Fi network saved during the first-run wizard belongs to setupwraith, and Android deletes it the
 # moment setupwraith is disabled: the TV drops off Wi-Fi, and ADB and the phone remote go with it.
 # Skip it until the network has been forgotten and re-joined in Settings (it then belongs to
@@ -363,6 +388,7 @@ if [ -n "$PKGS" ] && [ -z "${TVINPUT_ALLOW:-}" ]; then
       PKGS="$(printf '%s\n' "$PKGS" | grep -vxF "$p" || true)"
     done
   else
+    UNCHECKED=1
     # Do not skip anything on a guess, but say the check did not run: a black input is easy to blame on
     # the cable, and the ports are the one thing the owner cannot test from here.
     echo "Could not check which listed packages drive the HDMI/AV inputs (tv.py failed). Check every" >&2
@@ -407,6 +433,7 @@ if [ -n "$PKGS" ] && [ -z "${HANDLERS_ALLOW:-}" ]; then
       PKGS="$(printf '%s\n' "$PKGS" | grep -vxF "$p" || true)"
     done
   else
+    UNCHECKED=1
     echo "Could not check which listed packages open the TV's inputs and Settings (tv.py failed). After" >&2
     echo "this run, open an HDMI input and Settings from the launcher before you put the remote down." >&2
   fi
@@ -440,13 +467,15 @@ fi
 # disables for: on Android 14 a plain `pm list packages` merges the answers of every user, and a
 # second Google TV profile, which is another Android user, keeps its own enabled copy of each package,
 # so it would read as one this run left on. Packages a guard above skipped are out of $PKGS already,
-# so their own message is the only one. A read that fails or lists nothing only says the check did
-# not run; the batch itself went through.
+# so their own message is the only one. A read that fails or lists nothing means
+# the check did not run, and the run ends with 3 rather than 0.
 STILL_ON=""
+UNVERIFIED=""
 if [ -n "$PKGS" ]; then
   ENABLED="$("$PY" -I tools/tv.py 'pm list packages -e --user 0' 2>/dev/null | tr -d '\r' \
     | sed -n -E 's/^package:([^[:space:]]+).*/\1/p')" || ENABLED=""
   if [ -z "$ENABLED" ]; then
+    UNVERIFIED=1
     echo "Could not check which listed packages are still enabled: tv.py failed, or the TV listed" \
       "no package for 'pm list packages -e --user 0'. Compare 'pm list packages -d --user 0'" \
       "with the list by hand." >&2
@@ -490,3 +519,11 @@ fi
 # this one stops here.
 [ "$BATCH_RC" -eq 0 ] || exit "$BATCH_RC"
 [ -z "$STILL_ON" ] || exit 1
+if [ "$PKGS" != "$LISTED_PKGS" ]; then
+  echo "Not complete: a safety check left listed packages on (each \"Skipping\" line above says why)." >&2
+  exit 3
+fi
+if [ -n "$UNVERIFIED$UNCHECKED" ]; then
+  echo "Not confirmed: a check above could not read the TV." >&2
+  exit 3
+fi

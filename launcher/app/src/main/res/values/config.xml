@@ -94,6 +94,11 @@
          launcher (res/drawable). banner_tv is a magenta field with the Live TV glyph. -->
     <string-array name="app_banners">
     </string-array>
+    <!-- TV inputs as tiles of their own, right after the dock apps and in this order: "input id=Name", e.g.
+         com.mediatek.tvinput/.hdmi.HDMIInputService/HW5=PS5 (ids from dumpsys tv_input). OK switches to the
+         input, as its row in the Inputs menu does. Raise columns so the dock has room for them. -->
+    <string-array name="input_tiles" translatable="false">
+    </string-array>
 
     <!-- TVs with no TvInputManager have no HDMI list to read, but their own source-selection panel
          still switches inputs (TCL Android TV 9 again). When nothing could be listed, the Inputs menu

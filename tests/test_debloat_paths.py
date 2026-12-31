@@ -49,7 +49,7 @@ class DebloatPathsTest(unittest.TestCase):
 
         Both scripts ask tools/recovery.py first: disable.sh for the record of what it is about to
         change, restore.sh for the batch that replays it. Taking a record needs a TV, so the fake
-        accepts --save as a no-op; building the batch from a record does not, so --commands goes to
+        accepts --save (and restore.sh's --mark-restored) as a no-op; building the batch from a record does not, so --commands goes to
         the real recovery.py and the test sees exactly what would be sent (#239).
         """
         tools = repo / "tools"
@@ -60,13 +60,16 @@ class DebloatPathsTest(unittest.TestCase):
         client.write_text(
             '#!/bin/sh\n'
             'if [ "$1" = "-I" ] && [ "$2" = "tools/recovery.py" ]; then\n'
-            '  [ "$3" = "--save" ] && exit 0\n'
+            '  case "$3" in --save|--mark-restored) exit 0 ;; esac\n'
             '  shift 2\n'
             f'  exec "{sys.executable}" "{ROOT / "tools" / "recovery.py"}" "$@"\n'
             'fi\n'
-            # The read-backs after the batch (disable.sh's #1376, restore.sh's disabled list and Home) answer
-            # nothing, so CAPTURE keeps the batch.
-            'case "$*" in *"pm list packages -e"*|*"pm list packages -d --user 0"*|*"resolve-activity"*) exit 0 ;; esac\n'
+            # The read-backs after the batch (disable.sh's #1376, restore.sh's disabled list and Home) say it
+            # took, and never reach CAPTURE, which keeps the batch.
+            'case "$*" in\n'
+            '  *"pm list packages -e"*|*"pm list packages -d --user 0"*) echo package:com.example.other; exit 0 ;;\n'
+            '  *"resolve-activity"*) echo com.google.android.tvlauncher/.MainActivity; exit 0 ;;\n'
+            'esac\n'
             'cat > "$CAPTURE"\n'
         )
         client.chmod(0o755)

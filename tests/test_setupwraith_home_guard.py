@@ -68,7 +68,7 @@ class DisableKeepsTheOwnerWhileSetupwraithStays(unittest.TestCase):
             with self.subTest(entry=entry):
                 self.tv()
                 result, sent = self.disable(entry)
-                self.assertEqual(result.returncode, 0, self.output(result))
+                guard.assert_status(self, result, sent)
                 self.assertNotIn(f"pm disable-user --user 0 {LAUNCHERX}", sent)
                 self.assertNotIn(f"pm disable-user --user 0 {SETUP}", sent)
                 self.assertIn("pm disable-user --user 0 com.example.ads", sent)
@@ -83,7 +83,7 @@ class DisableKeepsTheOwnerWhileSetupwraithStays(unittest.TestCase):
             with self.subTest(entry=entry):
                 self.tv()
                 result, sent = self.disable(entry)
-                self.assertEqual(result.returncode, 0, self.output(result))
+                guard.assert_status(self, result, sent)
                 self.assertNotIn(f"pm disable-user --user 0 {LAUNCHERX}", sent)
                 self.assertIn(f"Skipping {LAUNCHERX}", self.said(result))
 
@@ -93,7 +93,7 @@ class DisableKeepsTheOwnerWhileSetupwraithStays(unittest.TestCase):
             with self.subTest(entry=entry):
                 self.tv()
                 result, sent = self.disable(entry, {"FORCE_HOME": "1"})
-                self.assertEqual(result.returncode, 0, self.output(result))
+                guard.assert_status(self, result, sent)
                 self.assertIn(f"pm disable-user --user 0 {LAUNCHERX}", sent)
                 self.assertNotIn(f"pm disable-user --user 0 {SETUP}", sent,
                                  "FORCE_HOME is not FORCE_SETUPWRAITH: the Wi-Fi guard still holds")
@@ -105,7 +105,7 @@ class DisableKeepsTheOwnerWhileSetupwraithStays(unittest.TestCase):
             with self.subTest(entry=entry):
                 self.tv(wifi=WIFI_SYSTEM)
                 result, sent = self.disable(entry)
-                self.assertEqual(result.returncode, 0, self.output(result))
+                guard.assert_status(self, result, sent)
                 self.assertIn(f"pm disable-user --user 0 {SETUP}", sent)
                 self.assertIn(f"pm disable-user --user 0 {LAUNCHERX}", sent)
 
@@ -117,7 +117,7 @@ class DisableKeepsTheOwnerWhileSetupwraithStays(unittest.TestCase):
             with self.subTest(entry=entry):
                 self.tv(home=f"{CUSTOM}/.MainActivity")
                 result, sent = self.disable(entry)
-                self.assertEqual(result.returncode, 0, self.output(result))
+                guard.assert_status(self, result, sent)
                 self.assertIn(f"pm disable-user --user 0 {LAUNCHERX}", sent)
                 self.assertNotIn("RecoveryActivity", self.said(result))
 
@@ -128,7 +128,7 @@ class DisableKeepsTheOwnerWhileSetupwraithStays(unittest.TestCase):
             with self.subTest(entry=entry):
                 self.tv(claims=[LAUNCHERX_HOME, f"{CUSTOM}/.MainActivity", SETTINGS_FALLBACK])
                 result, sent = self.disable(entry)
-                self.assertEqual(result.returncode, 0, self.output(result))
+                guard.assert_status(self, result, sent)
                 self.assertIn(f"pm disable-user --user 0 {LAUNCHERX}", sent)
 
 

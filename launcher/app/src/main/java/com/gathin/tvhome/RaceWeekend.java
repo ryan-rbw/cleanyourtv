@@ -125,6 +125,17 @@ final class RaceWeekend {
     private RaceWeekend() {
     }
 
+    /** The end of the year 9999, in seconds since the epoch. */
+    private static final long LAST_SECOND = 253_402_300_799L;
+
+    /**
+     * From 1970 to 9999: Instant.parse also takes the first and last instants there are, and the arithmetic in
+     * {@link #at} throws on those.
+     */
+    static boolean plausible(Instant start) {
+        return start.getEpochSecond() >= 0 && start.getEpochSecond() <= LAST_SECOND;
+    }
+
     /** The weekend {@code now} falls in, or null when no race is near. */
     static State at(List<Race> calendar, Instant now) {
         for (Race race : calendar) {

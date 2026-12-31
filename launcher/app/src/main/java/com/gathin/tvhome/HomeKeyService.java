@@ -2,7 +2,6 @@ package com.gathin.tvhome;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
-import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
@@ -318,9 +317,7 @@ public class HomeKeyService extends AccessibilityService {
                 // settings_key_clear_task: on MediaTek boards KEYCODE_SETTINGS is also a global key that opens Display &
                 // Sound in the Settings task before this helper sees it; cleared, Back from Settings goes Home, not there.
                 if (settingsClearTask && !settingsPanel) open.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK);
-                try {
-                    startActivity(open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-                } catch (ActivityNotFoundException | SecurityException unavailable) {
+                if (!SafeCalls.start(this, open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))) {
                     Toast.makeText(this, R.string.not_available, Toast.LENGTH_SHORT).show();
                 }
             }
@@ -580,11 +577,10 @@ public class HomeKeyService extends AccessibilityService {
         HomeKeyService service = running;
         if (service == null) return;
         if (powerMenuViaSettings) {
-            try {
-                service.startActivity(new Intent()
-                        .setClassName("com.android.tv.settings", "com.android.tv.settings.about.AboutActivity")
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            } catch (ActivityNotFoundException ignored) {
+            // Absent on some firmware and not exported on others.
+            if (!SafeCalls.start(service, new Intent()
+                    .setClassName("com.android.tv.settings", "com.android.tv.settings.about.AboutActivity")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))) {
                 service.performGlobalAction(GLOBAL_ACTION_POWER_DIALOG);
             }
         } else {
@@ -608,11 +604,8 @@ public class HomeKeyService extends AccessibilityService {
         SharedPreferences prefs = getSharedPreferences("boot", MODE_PRIVATE);
         if (!firstBindAfterBoot(boot, prefs.getInt("probe_boot", -1), SystemClock.elapsedRealtime())) return;
         prefs.edit().putInt("probe_boot", boot).apply();
-        try {
-            startActivity(new Intent(this, ProbeActivity.class)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION));
-        } catch (ActivityNotFoundException | SecurityException ignored) {
-        }
+        SafeCalls.start(this, new Intent(this, ProbeActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION));
     }
 
     static boolean firstBindAfterBoot(int boot, int lastBoot, long uptimeMs) {
@@ -672,7 +665,7 @@ public class HomeKeyService extends AccessibilityService {
     private void openHome() {
         Intent open = stockHomeStays() ? new Intent(this, MainActivity.class)
                 : new Intent(Intent.ACTION_MAIN).setPackage(getPackageName());
-        startActivity(open.addCategory(Intent.CATEGORY_HOME)
+        SafeCalls.start(this, open.addCategory(Intent.CATEGORY_HOME)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
     }
 
