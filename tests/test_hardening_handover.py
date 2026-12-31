@@ -4,6 +4,8 @@ test_launcher_handover.py covers the flow; this file covers what it could not: a
 batch that disables the stock launcher, a signal at that point, Android's real chooser component, bad
 operator input, and the record that lets restore.sh bring the stock launcher back.
 """
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -12,6 +14,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -74,6 +77,36 @@ class InstallerTest(base.HandoverTest):
         result, state = self.handover(signal_at_disable=int(signal.SIGINT))
         self.assertEqual(result.returncode, 130, result.stderr)
         self.assertFalse(state["stock_disabled"])
+
+    def test_a_signal_rolls_back_when_nobody_reads_the_output_any_more(self):
+        # Ctrl-C also ends the `tee` behind a pipe, and a closed terminal takes the output with it: the
+        # handler died on its own first message, with the stock launcher off.
+        def execute(env):
+            close, closed = Path(f"{self.state_path}.close"), Path(f"{self.state_path}.closed")
+            for flag in (close, closed):
+                flag.unlink(missing_ok=True)
+            reader, writer = os.pipe()
+            run = subprocess.Popen(self.command(), cwd=self.launcher, env=env, stdout=writer, stderr=writer)
+            os.close(writer)
+            os.set_blocking(reader, False)
+            deadline = time.monotonic() + 120
+            while not close.exists() and run.poll() is None and time.monotonic() < deadline:
+                try:
+                    os.read(reader, 65536)
+                except BlockingIOError:
+                    time.sleep(0.02)
+            os.close(reader)
+            closed.touch()
+            run.wait(timeout=120)
+            return run
+
+        for sig, status in ((signal.SIGINT, 130), (signal.SIGTERM, 143), (signal.SIGHUP, 129), (signal.SIGPIPE, 141)):
+            with self.subTest(sig=sig), mock.patch.object(self, "execute", execute):
+                result, state = self.handover(signal_at_disable=int(sig), output_gone=True)
+                self.assertTrue(any("pm disable-user" in c for c in state["commands"]))
+                self.assertEqual(result.returncode, status)
+                self.assertFalse(state["stock_disabled"], "the stock launcher must be on again")
+                self.assertEqual(state["home"], base.STOCK_HOME)
 
     def test_bad_package_names_are_refused_before_the_tv_is_asked(self):
         for name in ("STOCK_LAUNCHER", "LAUNCHER_APPLICATION_ID"):
@@ -215,6 +248,16 @@ class RecordTest(unittest.TestCase):
         self.assertIn(f"pm enable {STOCK}", plan)
         self.assertIn(f"cmd package set-home-activity --user 0 {base.STOCK_HOME}", plan)
         self.assertNotIn(f"cmd package set-home-activity --user 0 {base.NEW_HOME}", plan)
+
+    def test_a_handover_under_another_address_is_named(self):
+        self.handover(FakeDevice())
+        self.save(FakeDevice(home=base.NEW_HOME, disabled=(STOCK,)))
+        path = recovery.handover_path(self.HOST)
+        path.rename(path.with_name("handover-192.168.1.99.json"))
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said):
+            self.plan()
+        self.assertIn("handover-192.168.1.99.json", said.getvalue())
 
     def test_a_stock_launcher_the_owner_had_off_stays_off(self):
         self.handover(FakeDevice(home=CHOOSER, disabled=[STOCK]))

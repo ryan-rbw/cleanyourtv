@@ -463,6 +463,12 @@ def main():
                          f"of the list and run it again. Nothing was checked or changed.\n")
         return 2
 
+    try:
+        device = recovery.required_device(list_path)
+    except SystemExit as e:
+        sys.stderr.write(f"{e.code} Nothing was checked or changed.\n")
+        return 2
+
     # adb_shell raises its own errors as plain Exception subclasses, not OSError:
     # TcpTimeoutException when nobody accepts the "Allow USB debugging?" prompt in time (after the
     # authorisations were revoked, or for a key the TV has not seen) or when the TV goes to standby
@@ -494,6 +500,13 @@ def main():
         return 2
     fixing = False
     try:
+        if device:
+            # The address may have gone to another TV since: the same refusal as disable.sh.
+            answer = recovery.shell(dev, "getprop ro.product.device")
+            if answer != device:
+                sys.stderr.write(f"refusing {list_path}: it is for {device}, and this TV says it is "
+                                 f"{answer or '(no answer)'}. Check TV_HOST. Nothing was checked or changed.\n")
+                return 2
         installed, disabled, home, back_on, gone, home_drifted, expected = inspect(dev, listed,
                                                                                    preferred)
         if preferred and preferred not in installed:

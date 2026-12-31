@@ -23,8 +23,8 @@ The first run builds the image from `tools/docker/Dockerfile` (a few minutes, ab
 distribution into the `cleanyourtv-gradle` volume; later builds reuse both. On Linux and macOS the container runs as
 your user, so the build output is not owned by root. The Dockerfile pins its base image by digest and checks the
 command-line tools zip against the SHA-256 Google published for it, so a
-download that was cut short or changed stops the build. The Debian packages it installs are not pinned, so two images
-built months apart can differ in those.
+download that was cut short or changed stops the build. The Debian packages and Android's `platform-tools` are not pinned, so two
+images built months apart can differ in those.
 
 | Variable | Default | What it changes |
 |---|---|---|

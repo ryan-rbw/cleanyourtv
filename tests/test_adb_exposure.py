@@ -61,7 +61,7 @@ class AdbSecureWarningTest(unittest.TestCase):
             result = subprocess.run(argv, cwd=repo, env=env, capture_output=True, text=True,
                                     stdin=subprocess.DEVNULL, timeout=120)
             output = result.stdout + result.stderr
-            self.assertEqual(result.returncode, 0, output)
+            self.assertEqual(result.returncode, 3 if entry == "sh" and "exit 1" in getprop else 0, output)
             # The note never changes what is sent.
             self.assertEqual(capture.read_text().splitlines(), [
                 "pm disable-user --user 0 com.example.one",

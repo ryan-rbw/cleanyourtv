@@ -80,6 +80,11 @@ def run(command):
             name.startswith("cleanyourtv-handover-") for name in os.listdir(os.environ["HOME"]))
         if state["signal_at_disable"]:
             save()
+            if state["output_gone"]:   # wait until the test has closed its end of the output
+                import time
+                open(os.environ["FAKE_TV_STATE"] + ".close", "w").close()
+                while not os.path.exists(os.environ["FAKE_TV_STATE"] + ".closed"):
+                    time.sleep(0.02)
             os.kill(int(os.environ["INSTALLER_PID"]), state["signal_at_disable"])
         if state["lose_disable_answer"]:
             state["lose_disable_answer"] = False
@@ -226,6 +231,7 @@ class HandoverTest(unittest.TestCase):
             "foreign_home": False,
             "lose_disable_answer": False,
             "signal_at_disable": 0,
+            "output_gone": False,
             "recovery_file_at_disable": False,
             "no_packages": False,
             "commands": [],
@@ -240,13 +246,13 @@ class HandoverTest(unittest.TestCase):
         env.update(env_extra or {})
         if os.name != "posix" or not shutil.which("bash"):
             raise unittest.SkipTest("build-and-install.sh is a POSIX script; it needs bash")
-        result = subprocess.run(
-            self.command(),
-            cwd=self.launcher, env=env, capture_output=True, text=True, timeout=180,
-        )
+        result = self.execute(env)
         with open(self.state_path) as f:
             state = json.load(f)
         return result, state
+
+    def execute(self, env):
+        return subprocess.run(self.command(), cwd=self.launcher, env=env, capture_output=True, text=True, timeout=180)
 
     def record(self):
         files = list(self.home.glob("cleanyourtv-handover-*.txt"))

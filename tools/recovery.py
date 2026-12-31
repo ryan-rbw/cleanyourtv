@@ -147,6 +147,19 @@ def read_list(path):
     return names
 
 
+def required_device(list_path):
+    """The ro.product.device a list names in its `# requires-device:` line, or None. disable.sh reads the
+    same line; a line that does not hold exactly one name stops the run."""
+    with open(list_path, encoding="utf-8-sig", errors="replace") as f:
+        named = re.findall(r"^[ \t]*#[ \t]*requires-device:[ \t]*(.*?)[ \t\r]*$", f.read(), re.M)
+    if not named:
+        return None
+    if len(named) != 1 or not re.fullmatch(r"[A-Za-z0-9_.-]+", named[0]):
+        raise SystemExit(f"refusing {list_path}: its requires-device line has to hold one "
+                         f"ro.product.device value.")
+    return named[0]
+
+
 def split_host_port(endpoint):
     """host:port or [ipv6]:port as (host, port or None), the way tools/tv.py reads TV_HOST."""
     if endpoint.startswith("["):
@@ -468,12 +481,23 @@ def handed_over(record, host):
     the handover record too, and stays off.
     """
     handover = load_handover(host)
+    if not handover:
+        warn_other_handovers(host)
     if not handover or handover["stock_state"] != "enabled":
         return None
     home = record.get("home")
     if home and home.split("/", 1)[0] not in (CUSTOM_LAUNCHER, handover["launcher"]):
         return None   # another launcher owned Home when the list was applied: that one goes back
     return handover if record["packages"].get(handover["stock"]) != "enabled" else None
+
+
+def warn_other_handovers(host):
+    """Say so when the launcher handover is only on record under another address (a new DHCP lease)."""
+    path = handover_path(host)
+    for other in sorted(path.parent.glob("handover-*.json")):
+        sys.stderr.write(f"a launcher handover is on record for another address: {other}\n"
+                         f"If that is this TV on a new address, move it to {path} first: without it the stock\n"
+                         f"launcher may stay off.\n")
 
 
 def restored_marker(path):

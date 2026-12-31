@@ -30,10 +30,12 @@ HOST_KEY_DIR="$HOME/.cleanyourtv/signing" tools/docker-build.sh
 1. `TV_HOST=<tv ip> tools/venv/bin/python -I tools/tv.py --probe`: the device has to be `BRAVIA_UR3`.
 2. `TV_HOST=<tv ip> tools/disable.sh tv/xbr-65a8h/debloat.txt`. Then check the picture, sound, every HDMI input, the voice button,
    casting and each streaming app, wait two minutes, restart, and check again.
-3. `TV_HOST=<tv ip> SKIP_BUILD=1 launcher/build-and-install.sh`, then `TV_HOST=<tv ip> tools/theme.sh tv/xbr-65a8h`.
+3. Wake the TV with the remote first: on a screensaver the launcher's start check can time out (nothing is changed then).
+   `TV_HOST=<tv ip> SKIP_BUILD=1 launcher/build-and-install.sh`, then `TV_HOST=<tv ip> tools/theme.sh tv/xbr-65a8h`.
 4. Close ADB on the TV and confirm with `tools/venv/bin/python -I tools/adb-closed.py <tv ip>`.
 
-Both scripts end with status 0 only when the TV confirmed the result; 3 means "sent, but look".
+Every script ends with status 0 only when the TV confirmed the result. From `disable.sh` and `restore.sh`, 3 means
+"look at the messages": a safety check left something on, or an answer could not be read. Anything else is a failure.
 
 ## Undo
 

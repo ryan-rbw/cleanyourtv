@@ -278,8 +278,10 @@ write_recovery_file() {
 
 # Ctrl-C or a closed terminal between the disable and the Home check used to leave the TV wherever it was.
 handover_interrupted() {
-  trap '' INT TERM HUP
-  echo "Interrupted while Home was being switched; putting the stock launcher back." >&2
+  # The terminal or a `| tee` may be gone too: nothing said here may stop the rollback (`|| true` also
+  # keeps set -e out of rollback_home).
+  trap '' INT TERM HUP PIPE
+  echo "Interrupted while Home was being switched; putting the stock launcher back." >&2 || true
   rollback_home || true
   exit "$1"
 }
@@ -292,6 +294,7 @@ if [ "$STOCK_LAUNCHER" != none ]; then
   trap 'handover_interrupted 130' INT
   trap 'handover_interrupted 143' TERM
   trap 'handover_interrupted 129' HUP
+  trap 'handover_interrupted 141' PIPE   # what reads the output went away
 fi
 printf '%s\n' \
   "pm grant $APP_ID android.permission.ACCESS_FINE_LOCATION 2>/dev/null; echo location-granted" \
@@ -356,12 +359,12 @@ case "$HOME_NOW" in
         echo "On Google TV this usually means com.google.android.tungsten.setupwraith also claims Home: add it to" >&2
         echo "your debloat list (see README, Troubleshooting), apply the list, then run this script again." >&2
       fi
-      trap - INT TERM HUP
+      trap - INT TERM HUP PIPE
       exit 1
     fi ;;
 esac
 # Home is confirmed: from here on there is nothing to roll back.
-trap - INT TERM HUP
+trap - INT TERM HUP PIPE
 [ "$STOCK_LAUNCHER" = none ] || rm -f "$REC"
 
 # Optional accessibility services. Off unless asked for, and Android switches them off again on

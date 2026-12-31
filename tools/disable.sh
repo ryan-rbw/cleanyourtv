@@ -138,6 +138,7 @@ if grep -qE '^[[:space:]]*#[[:space:]]*requires-device:' "$LIST"; then
   fi
 fi
 LISTED_PKGS="$PKGS"   # before the safety checks below take any out
+UNCHECKED=""          # set when one of them could not ask the TV
 # A Wi-Fi network saved during the first-run wizard belongs to setupwraith, and Android deletes it the
 # moment setupwraith is disabled: the TV drops off Wi-Fi, and ADB and the phone remote go with it.
 # Skip it until the network has been forgotten and re-joined in Settings (it then belongs to
@@ -387,6 +388,7 @@ if [ -n "$PKGS" ] && [ -z "${TVINPUT_ALLOW:-}" ]; then
       PKGS="$(printf '%s\n' "$PKGS" | grep -vxF "$p" || true)"
     done
   else
+    UNCHECKED=1
     # Do not skip anything on a guess, but say the check did not run: a black input is easy to blame on
     # the cable, and the ports are the one thing the owner cannot test from here.
     echo "Could not check which listed packages drive the HDMI/AV inputs (tv.py failed). Check every" >&2
@@ -431,6 +433,7 @@ if [ -n "$PKGS" ] && [ -z "${HANDLERS_ALLOW:-}" ]; then
       PKGS="$(printf '%s\n' "$PKGS" | grep -vxF "$p" || true)"
     done
   else
+    UNCHECKED=1
     echo "Could not check which listed packages open the TV's inputs and Settings (tv.py failed). After" >&2
     echo "this run, open an HDMI input and Settings from the launcher before you put the remote down." >&2
   fi
@@ -520,4 +523,7 @@ if [ "$PKGS" != "$LISTED_PKGS" ]; then
   echo "Not complete: a safety check left listed packages on (each \"Skipping\" line above says why)." >&2
   exit 3
 fi
-if [ -n "$UNVERIFIED" ]; then exit 3; fi
+if [ -n "$UNVERIFIED$UNCHECKED" ]; then
+  echo "Not confirmed: a check above could not read the TV." >&2
+  exit 3
+fi

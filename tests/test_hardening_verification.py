@@ -137,6 +137,38 @@ def answer(command):
         self.assertFalse([c for c in sent if "disable-user" in c])
 
 
+class RestoreShTest(RestoreExitTest):
+    """restore.sh only."""
+
+    def setUp(self):
+        super().setUp()
+        fake = (self.tools / "tv.py").read_text()
+        new = fake.replace("def answer(command):\n", "def answer(command):\n"
+                           "    if command == 'getprop ro.product.device':\n        return state.get('device', '')\n"
+                           "    if state.get('list_error') and command.startswith('pm list packages -d'):\n"
+                           "        return 'cmd: Failure calling service package\\n'\n", 1)
+        self.assertNotEqual(new, fake)
+        (self.tools / "tv.py").write_text(new)
+
+    def test_an_error_text_is_not_a_package_list(self):
+        self.tv()
+        self.change(list_error=True)
+        result, output = self.restore(self.script)
+        self.assertEqual(result.returncode, UNVERIFIED, output)
+        self.assertFalse(self.marked())
+
+    def test_a_list_for_another_tv_is_not_undone_here(self):
+        self.list_path.write_text("# requires-device: BRAVIA_UR3\n" + self.list_path.read_text())
+        for device, status in (("BRAVIA_VH2", 1), ("", 0), ("BRAVIA_UR3", 0)):
+            with self.subTest(device=device):
+                self.tv()
+                self.change(device=device)
+                result, output = self.restore(self.script)
+                self.assertEqual(result.returncode, status, output)
+                still_off = "com.example.enabled" in json.loads(self.state_path.read_text())["disabled"]
+                self.assertEqual(still_off, status == 1)
+
+
 @unittest.skipUnless(restore_verify.PWSH, "needs pwsh")
 class RestorePs1Test(RestoreExitTest):
     script = "restore.ps1"
@@ -148,6 +180,15 @@ class DisablePs1Test(DisableExitTest):
 
 
 class CheckFixTest(fix_record.CheckFixRecordTest):
+    def test_fix_refuses_a_tv_the_list_is_not_for(self):
+        self.tv(installed=drift.BASE, disabled=[])
+        self.list_path.write_text("# requires-device: BRAVIA_UR3\n" + self.list_path.read_text())
+        for args in (["--fix"], []):
+            result = self.run_check(*args, str(self.list_path))
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+            self.assertIn("it is for BRAVIA_UR3", result.stderr)
+        self.assertFalse([c for c in self.sent() if "disable-user" in c or "set-home" in c])
+
     def test_fix_without_a_record_disables_nothing(self):
         self.tv(installed=drift.BASE, disabled=[])
         result = self.run_check("--fix", str(self.list_path), seed=False)
@@ -201,7 +242,7 @@ class ClosedReaderTest(batch.TvBatchConnectionTest if hasattr(batch, "TvBatchCon
 
 def load_tests(loader, tests, pattern):
     suite = unittest.TestSuite()
-    for case, names in ((RestoreExitTest, RestoreExitTest), (RestorePs1Test, RestoreExitTest),
+    for case, names in ((RestoreExitTest, RestoreExitTest), (RestoreShTest, RestoreShTest), (RestorePs1Test, RestoreExitTest),
                         (DisableExitTest, DisableExitTest), (DisablePs1Test, DisableExitTest),
                         (CheckFixTest, CheckFixTest), (ClosedReaderTest, ClosedReaderTest)):
         for name in names.__dict__:

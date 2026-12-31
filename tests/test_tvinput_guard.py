@@ -106,7 +106,7 @@ class TvInputGuardTest(unittest.TestCase):
     def test_failed_check_warns_and_keeps_the_list(self):
         # tv.py failed (no connection, a timeout): do not skip on a guess, but say the check did not
         # happen, because a black input is easy to blame on the cable.
-        commands, stderr = self.run_disable([], exit_code=1)
+        commands, stderr = self.run_disable([], exit_code=1, status=3)
         self.assertEqual(commands, BATCH)
         self.assertIn("Could not check", stderr)
 

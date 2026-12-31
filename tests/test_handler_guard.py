@@ -64,7 +64,7 @@ class HandlerGuardTest(unittest.TestCase):
         self.assertIn(f"pm disable-user --user 0 {SETTINGS}", commands)
 
     def test_warns_and_keeps_going_when_the_query_fails(self):
-        commands, stderr = self.run_disable(handlers="exit 1")
+        commands, stderr = self.run_disable(handlers="exit 1", status=3)
         self.assertIn(f"pm disable-user --user 0 {LIVE_TV}", commands)
         self.assertIn("Could not check which listed packages open", stderr)
 

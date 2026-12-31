@@ -84,6 +84,17 @@ export MSYS_NO_PATHCONV=1
 # plan never reaches the TV: recovery.py prints nothing until the whole plan is built, and set -e
 # stops here with its status.
 PLAN="$("$PY" -I tools/recovery.py --commands "$LIST" "$STOCK")"
+# A list that names its TV is not replayed on another one that took its address. A TV that does not say
+# which it is still gets its undo.
+WANT_DEVICE="$(tr -d '\r' < "$LIST" | sed -n -E 's/^[[:space:]]*#[[:space:]]*requires-device:[[:space:]]*(.*[^[:space:]])[[:space:]]*$/\1/p')"
+if [ -n "$WANT_DEVICE" ]; then
+  GOT_DEVICE="$("$PY" -I tools/tv.py 'getprop ro.product.device' 2>/dev/null | tr -d '[:space:]')" || GOT_DEVICE=""
+  if [ -n "$GOT_DEVICE" ] && [ "$GOT_DEVICE" != "$WANT_DEVICE" ]; then
+    echo "refusing $LIST: it is for $WANT_DEVICE, and this TV says it is $GOT_DEVICE. Check TV_HOST." \
+      "Nothing was changed on the TV." >&2
+    exit 1
+  fi
+fi
 printf '%s\n' "$PLAN" | "$PY" -I tools/tv.py --batch
 # Read the TV back, as disable.sh does: tv.py --batch exits 0 when the TV refuses a line, so a pm enable
 # or a Home the firmware did not take ended the run with 0. A package the plan enables that is still
@@ -93,7 +104,9 @@ FAILED=""
 UNVERIFIED=""
 WANT_ON="$(printf '%s\n' "$PLAN" | sed -n -E 's/^pm enable ([^[:space:]]+)$/\1/p')"
 if [ -n "$WANT_ON" ]; then
-  if OFF="$("$PY" -I tools/tv.py 'pm list packages -d --user 0' 2>/dev/null)"; then
+  # An empty answer is a TV with nothing disabled; a line that is no package is an error text.
+  if OFF="$("$PY" -I tools/tv.py 'pm list packages -d --user 0' 2>/dev/null)" \
+    && ! printf '%s\n' "$OFF" | tr -d '\r' | grep -vE '^(package:.*)?$' >/dev/null; then
     STILL_OFF="$(printf '%s\n' "$OFF" | tr -d '\r' | sed -n -E 's/^package:([^[:space:]]+).*/\1/p' \
       | grep -xF "$WANT_ON" || true)"
     if [ -n "$STILL_OFF" ]; then
