@@ -439,12 +439,27 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             // Updates send REMOVED followed by ADDED; keep the tile until the new APK is ready.
             if (Intent.ACTION_PACKAGE_REMOVED.equals(intent.getAction())
                     && intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return;
-            // In the background this only marks the tiles stale; onResume rebuilds them once.
-            if (!tileRefresh.onPackagesChanged()) return;
-            reloadApps(false);
-            if (appLibrary != null) appLibrary.refresh();
+            Uri changed = intent.getData();
+            if (changed != null && !concernsTiles(changed.getSchemeSpecificPart())) return;
+            // One update is several broadcasts, and several apps often update together: one rebuild for all of them.
+            handler.removeCallbacks(packagesChanged);
+            handler.postDelayed(packagesChanged, 500);
         }
     };
+    private final Runnable packagesChanged = () -> {
+        // In the background this only marks the tiles stale; onResume rebuilds them once.
+        if (!tileRefresh.onPackagesChanged()) return;
+        reloadApps(false);
+        if (appLibrary != null) appLibrary.refresh();
+    };
+
+    /** False for a package with no tile and nothing to open, such as a service Play updates in the background. */
+    private boolean concernsTiles(String pkg) {
+        if (pkg == null || adapter == null || adapter.containsPackage(pkg)) return true;
+        PackageManager pm = getPackageManager();
+        return pm.getLeanbackLaunchIntentForPackage(pkg) != null || pm.getLaunchIntentForPackage(pkg) != null
+                || AppAdapter.AMAZON_STORE.equals(pkg);
+    }
     // Right after boot the clock is often wrong until network time arrives; don't wait a minute to catch up.
     private final IntentFilter timeFilter = new IntentFilter(Intent.ACTION_TIME_CHANGED);
     private final BroadcastReceiver timeReceiver = new BroadcastReceiver() {
@@ -1304,7 +1319,11 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     /** True when PackageManager reports apps changed since the last rebuild (one binder call). */
     private boolean packagesChangedSinceRebuild() {
         ChangedPackages changed = getPackageManager().getChangedPackages(packageSequence);
-        return changed != null && !changed.getPackageNames().isEmpty();
+        if (changed == null || changed.getPackageNames().isEmpty()) return false;
+        if (changed.getPackageNames().size() > 8) return true;   // asking about each costs more than it saves
+        for (String pkg : changed.getPackageNames()) if (concernsTiles(pkg)) return true;
+        packageSequence = changed.getSequenceNumber();
+        return false;
     }
 
     private int currentPackageSequence(int since) {
@@ -1467,6 +1486,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     protected void onDestroy() {
         super.onDestroy();
         handler.removeCallbacks(themeFolderCheck);
+        handler.removeCallbacks(packagesChanged);
         ViewTreeObserver tree = getWindow().getDecorView().getViewTreeObserver();
         if (tree.isAlive()) tree.removeOnGlobalFocusChangeListener(glassFocusListener);
         RemoteKeys.release(this);

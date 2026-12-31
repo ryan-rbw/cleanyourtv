@@ -126,6 +126,15 @@ def crashes():
     return [line for line in log.splitlines() if f"Process: {OURS}" in line]
 
 
+def focused_tile():
+    """Where the focused tile is on the screen, or None."""
+    adb("uiautomator dump /sdcard/ui.xml")
+    for node in re.findall(r"<node [^>]*>", adb("cat /sdcard/ui.xml; rm /sdcard/ui.xml")):
+        if 'focused="true"' in node and f'{OURS}:id/card"' in node:
+            return re.search(r'bounds="([^"]*)"', node)[1]
+    return None
+
+
 def stub(name, folder):
     """An installable app with this package name and no code."""
     manifest = folder / "AndroidManifest.xml"
@@ -240,6 +249,20 @@ def main():
     for key in "DPAD_DOWN DPAD_RIGHT DPAD_RIGHT DPAD_UP DPAD_UP DPAD_LEFT DPAD_DOWN DPAD_DOWN BACK MENU BACK HOME".split():
         adb(f"input keyevent KEYCODE_{key}")
         time.sleep(0.4)
+    check(not crashes(), f"the launcher crashed: {crashes()}")
+
+    step("memory runs short behind another app, Home comes back with its tiles and the focus")
+    adb("input keyevent KEYCODE_HOME; sleep 2; input keyevent KEYCODE_DPAD_RIGHT; sleep 1")
+    had = focused_tile()
+    check(had is not None, "no tile has the focus on Home")
+    adb("am start -a android.settings.SETTINGS")
+    time.sleep(3)
+    check("Exception" not in adb(f"am send-trim-memory {OURS} COMPLETE 2>&1"), "could not ask for the memory back")
+    time.sleep(1)
+    adb("input keyevent KEYCODE_HOME")
+    time.sleep(3)
+    check(focused_tile() == had, f"focus was on {had}, now on {focused_tile()}")
+    screenshot("after-memory")
     check(not crashes(), f"the launcher crashed: {crashes()}")
 
     step("hostile and broken input does not take Home down")

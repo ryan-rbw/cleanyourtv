@@ -109,6 +109,11 @@ final class WallpaperPlayer {
         String previous = preferences.getString("image", "");
         List<File> playable = playable();
         File first = WallpaperRotation.find(playable, previous);
+        // A change that is due happens now: showing the old picture first cost a second decode and a visible cut.
+        long started = System.currentTimeMillis();
+        if (WallpaperRotation.clockSet(started) && WallpaperRotation.due(preferences.getLong("changed", 0), started, interval)) {
+            first = null;
+        }
         if (first == null) first = WallpaperRotation.pick(playable, previous, order, random);
         while (first != null) {
             Bitmap bitmap = decode(first);

@@ -18,6 +18,8 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
@@ -45,6 +47,9 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /**
  * App tiles. The first {@link MainActivity#COLUMNS} positions are the pinned dock (favourites, fixed order,
@@ -53,7 +58,7 @@ import java.util.Set;
  */
 public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
 
-    private static final String AMAZON_STORE = "com.amazon.venezia";
+    static final String AMAZON_STORE = "com.amazon.venezia";
     private static final String AMAZON_STORE_ACTION = "com.amazon.venezia.ade.FIND_LAUNCH";
 
     interface TileListener {
@@ -80,8 +85,10 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         final String pkg;
         /** The TV input an INPUT tile switches to, else null. */
         String inputId;
-        final Drawable banner;
-        final Drawable icon;
+        Drawable banner;
+        Drawable icon;
+        /** The app whose artwork is still to be loaded (loadArt), else null. */
+        ResolveInfo artOf;
         /** Text under the tile when it is focused in the grid: the label, plus the caption for a card. */
         final String name;
         /** Ambient glow colour; 0 until sampled from the banner, or the card's accent from the start. */
@@ -309,27 +316,11 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             String label = card != null ? card.label : Cards.cleanLabel(
                     appLabels.containsKey(pkg) ? appLabels.get(pkg) : String.valueOf(ri.loadLabel(pm)), pkg);
             if (!seen.add(pkg + '\n' + label)) continue;
-            Drawable banner = null, icon;
-            try {
-                // uniform_tiles draws the icon, so an app's banner is never loaded. A module card keeps its banner.
-                if (!(uniformTiles && card == null)) {
-                    banner = bundledBanner(appBanners.get(pkg));
-                    if (banner == null) banner = iconTiles.contains(pkg) ? iconBanner(ri.loadIcon(pm)) : fitted(loadBanner(pm, ri));
-                }
-                // The icon is only drawn (and sampled for the glow) when there is no banner, so a tile with a
-                // banner skips loading and decoding it.
-                icon = banner == null ? ri.loadIcon(pm) : null;
-            } catch (RuntimeException | OutOfMemoryError e) {
-                // The pictures are the app's own: a broken or enormous one costs that app its artwork, not Home.
-                Log.w("TvHome", "no artwork for " + pkg + ": " + e.getClass().getSimpleName());
-                banner = null;
-                icon = pm.getDefaultActivityIcon();
-            }
-            if (card != null) {
-                fresh.add(new Entry(Entry.CARD, label, component, banner, icon, card.caption, card.accent));
-            } else {
-                fresh.add(new Entry(label, component, banner, icon));
-            }
+            Entry tile = card != null
+                    ? new Entry(Entry.CARD, label, component, null, null, card.caption, card.accent)
+                    : new Entry(label, component, null, null);
+            tile.artOf = ri;   // its pictures come last, once the order is known (loadArtwork)
+            fresh.add(tile);
         }
         // Added in config order, which the stable sort below keeps.
         for (Map.Entry<String, String> input : inputTiles.entrySet()) {
@@ -338,10 +329,6 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                     null, ctx.getDrawable(InputTiles.icon(label)), null, 0xFF6E6E73);
             tile.inputId = input.getKey();
             fresh.add(tile);
-        }
-        if (hugeArt) {
-            hugeArt = false;
-            freeHugeArt();
         }
         Collections.sort(fresh, (a, b) -> {
             // The owner's own order first; tiles it does not know (new installs) follow by the rule below.
@@ -377,17 +364,150 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         }
         items.clear();
         items.addAll(fresh);
+        loadArtwork();
         notifyDataSetChanged();
     }
 
+    /** A tile's pictures: the banner, or the icon when there is none, and the glow colour once it was sampled. */
+    private static final class Art {
+        final String source;
+        final Drawable banner, icon;
+        int ambient;
+
+        Art(String source, Drawable banner, Drawable icon) {
+            this.source = source;
+            this.banner = banner;
+            this.icon = icon;
+        }
+    }
+
+    /**
+     * The pictures of the current tiles by component, so a rebuild loads only what is new. An updated app sits in a
+     * new folder (its source directory), which is how its old pictures are told from its new ones.
+     */
+    private Map<String, Art> artwork = new HashMap<>();
+    /** One thread at a time, gone after a few idle seconds. */
+    private static final ThreadPoolExecutor ART_LOADER = new ThreadPoolExecutor(1, 1, 5, TimeUnit.SECONDS,
+            new LinkedBlockingQueue<>(), work -> {
+        Thread thread = new Thread(work, "Artwork");
+        thread.setPriority(Thread.MIN_PRIORITY);
+        return thread;
+    });
+
+    static {
+        ART_LOADER.allowCoreThreadTimeOut(true);
+    }
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    /** Counts the rebuilds, so pictures loaded for an earlier one are dropped. */
+    private int build;
+
+    /** Pictures of the tiles Home opens on are loaded here and now; the rows below follow in the background. */
+    private void loadArtwork() {
+        final int thisBuild = ++build;
+        ART_LOADER.getQueue().clear();
+        Map<String, Art> kept = new HashMap<>();
+        List<Entry> later = new ArrayList<>();
+        for (int i = 0; i < items.size(); i++) {
+            Entry e = items.get(i);
+            if (e.artOf == null) continue;
+            String key = e.component.flattenToShortString();
+            Art art = artwork.get(key);
+            if (art != null && art.source.equals(source(e.artOf))) {
+                kept.put(key, art);
+                setArt(e, art);
+            } else if (i < 2 * dockSize) {
+                art = loadArt(e, e.artOf);
+                kept.put(key, art);
+                setArt(e, art);
+            } else {
+                later.add(e);
+            }
+        }
+        artwork = kept;
+        freeHugeArt();
+        for (int from = 0; from < later.size(); from += dockSize) {
+            final List<Entry> row = later.subList(from, Math.min(from + dockSize, later.size()));
+            ART_LOADER.execute(() -> {
+                final List<Art> loaded = new ArrayList<>();
+                for (Entry e : row) {
+                    ResolveInfo app = e.artOf;   // null once the main thread loaded it (needArt)
+                    loaded.add(app == null ? null : loadArt(e, app));
+                }
+                main.post(() -> {
+                    if (thisBuild != build) return;
+                    for (int i = 0; i < loaded.size(); i++) show(row.get(i), loaded.get(i));
+                    freeHugeArt();
+                });
+            });
+        }
+    }
+
+    private void show(Entry e, Art art) {
+        if (art == null || e.artOf == null) return;   // it took the focus first (needArt)
+        artwork.put(e.component.flattenToShortString(), art);
+        setArt(e, art);
+        int position = items.indexOf(e);
+        if (position >= 0) notifyItemChanged(position);
+    }
+
+    /** The focused tile's glow and backdrop come from its pictures, so it does not wait for them. */
+    private void needArt(Entry e) {
+        if (e.artOf != null) {
+            Art art = loadArt(e, e.artOf);
+            main.post(() -> show(e, art));
+            if (e.ambient == 0) e.ambient = sample(art.banner, art.icon);
+        }
+    }
+
+    /** True while a tile's pictures are still being loaded. */
+    boolean waitsForArt(int position) {
+        return items.get(position).artOf != null;
+    }
+
+    private static void setArt(Entry e, Art art) {
+        e.banner = art.banner;
+        e.icon = art.icon;
+        if (e.ambient == 0) e.ambient = art.ambient;
+        e.artOf = null;
+    }
+
+    private static String source(ResolveInfo ri) {
+        return String.valueOf(ri.activityInfo.applicationInfo.sourceDir);
+    }
+
+    /** Runs on the main thread or on the loader's: reads the tile, changes nothing on it. */
+    private Art loadArt(Entry e, ResolveInfo ri) {
+        PackageManager pm = ctx.getPackageManager();
+        Drawable banner = null, icon;
+        try {
+            // uniform_tiles draws the icon, so an app's banner is never loaded. A module card keeps its banner.
+            if (!uniformTiles || e.kind == Entry.CARD) {
+                banner = bundledBanner(appBanners.get(e.pkg));
+                if (banner == null) banner = iconTiles.contains(e.pkg) ? iconBanner(ri.loadIcon(pm)) : fitted(loadBanner(pm, ri));
+            }
+            // The icon is only drawn (and sampled for the glow) when there is no banner, so a tile with a
+            // banner skips loading and decoding it.
+            icon = banner == null ? ri.loadIcon(pm) : null;
+        } catch (RuntimeException | OutOfMemoryError broken) {
+            // The pictures are the app's own: a broken or enormous one costs that app its artwork, not Home.
+            Log.w("TvHome", "no artwork for " + e.pkg + ": " + broken.getClass().getSimpleName());
+            banner = null;
+            icon = pm.getDefaultActivityIcon();
+        }
+        return new Art(source(ri), banner, icon);
+    }
+
     /** A picture of several MB was replaced by a small one (fitted), and its own pixels are garbage now. */
-    private boolean hugeArt;
+    private volatile boolean hugeArt;
 
     /**
      * Those pixels are native memory, which the few small objects Home makes never lead the collector to: at boot
      * 33 MB of them stayed, and went to swap. One collection, in the background and once Home is up, gives them back.
      */
-    private static void freeHugeArt() {
+    private void freeHugeArt() {
+        if (!hugeArt) return;
+        hugeArt = false;
         Thread free = new Thread(() -> {
             SystemClock.sleep(3000);
             Runtime.getRuntime().gc();
@@ -486,8 +606,16 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         return width <= 0 || height <= 0 || width >= height * 1.4f;
     }
 
-    /** Lets go of every tile and its artwork (Home is in the background and memory is short). */
+    /**
+     * Lets go of every tile and its artwork (Home is in the background and memory is short), but for the dock's
+     * pictures: a handful of small ones, and with them the next press of Home shows the dock at once.
+     */
     void clear() {
+        build++;
+        ART_LOADER.getQueue().clear();
+        Set<String> dock = new HashSet<>();
+        for (int i = 0; i < Math.min(dockSize, items.size()); i++) dock.add(items.get(i).component.flattenToShortString());
+        artwork.keySet().retainAll(dock);
         items.clear();
         notifyDataSetChanged();
     }
@@ -588,7 +716,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         // A fully opaque banner covers the whole card (centerCrop), so the card's own fill under it is drawn for
         // nothing on every frame; keep it under banners with transparent parts and under icon tiles.
         h.card.setBackground(e.banner != null && e.banner.getOpacity() == PixelFormat.OPAQUE ? null : h.cardBackground);
-        if (uniformTiles && e.banner == null) {
+        if (uniformTiles && e.banner == null && e.artOf == null) {
             if (e.backdrop == null) e.backdrop = backdrop(e.icon, ambientColorAt(position));
             h.card.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, e.backdrop));
         }
@@ -770,6 +898,11 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     Drawable artworkAt(int position) {
         if (position < 0 || position >= items.size()) return null;
         Entry e = items.get(position);
+        if (e.artOf != null) {
+            Art art = loadArt(e, e.artOf);
+            main.post(() -> show(e, art));
+            return art.banner != null ? art.banner : art.icon;
+        }
         return e.banner != null ? e.banner : e.icon;
     }
 
@@ -781,10 +914,17 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     int ambientColorAt(int position) {
         if (position < 0 || position >= items.size()) return 0xFF444444;
         Entry e = items.get(position);
+        needArt(e);
         if (e.ambient == 0) {
-            e.ambient = uniformTiles && e.banner == null ? dominantColor(e.icon) : vividColor(e.banner != null ? e.banner : e.icon);
+            e.ambient = sample(e.banner, e.icon);
+            Art art = artwork.get(e.component.flattenToShortString());
+            if (art != null) art.ambient = e.ambient;
         }
         return e.ambient;
+    }
+
+    private int sample(Drawable banner, Drawable icon) {
+        return uniformTiles && banner == null ? dominantColor(icon) : vividColor(banner != null ? banner : icon);
     }
 
     /** Share of the tile height the icon takes in uniform_tiles mode (onCreateViewHolder). */
