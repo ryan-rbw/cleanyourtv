@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.provider.Settings;
+import android.util.Log;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -21,6 +22,7 @@ import java.util.Objects;
  * WRITE_SECURE_SETTINGS. With the flag off nothing is recorded and nothing is restored.
  */
 final class ServiceRepair {
+    private static final String TAG = "TvHome.ServiceRepair";
     private static final String PREFS = "accessibility_helpers";
 
     private ServiceRepair() {
@@ -88,12 +90,14 @@ final class ServiceRepair {
                     Thread.sleep(1000);
                     if (!replaceList(cr, without, with)) return;
                     Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 1);
-                } catch (RuntimeException | InterruptedException ignored) {
+                } catch (RuntimeException | InterruptedException e) {
                     // The setting is the system's; a refusal leaves the helper off, as before.
+                    Log.w(TAG, "could not turn the key helpers back on: " + e.getClass().getSimpleName());
                 }
             }, "ServiceRepair").start();
-        } catch (RuntimeException ignored) {
+        } catch (RuntimeException e) {
             // The setting is the system's; a refusal leaves the helper off, as before.
+            Log.w(TAG, "could not read the key helpers' setting: " + e.getClass().getSimpleName());
         }
     }
 

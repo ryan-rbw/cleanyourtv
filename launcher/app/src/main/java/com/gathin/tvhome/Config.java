@@ -13,15 +13,17 @@ import org.json.JSONObject;
 
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -708,6 +710,8 @@ final class Config {
             glowStyle = string(json, "glow_style", glowStyle);
             glassStyle = string(json, "glass_style", glassStyle);
         }
+        // Listed twice is still one button: each is laid out when Home starts.
+        topBarApps = new ArrayList<>(new LinkedHashSet<>(topBarApps));
         // A top-bar app is moved there, not copied: it leaves the grid.
         for (String pkg : topBarApps) if (!hidden.contains(pkg)) hidden.add(pkg);
         // A theme push or reset invalidates choices made on the TV. On first use, remember the
@@ -793,7 +797,8 @@ final class Config {
                 if (s == null) continue;
                 String name = s.optString("name", "").trim();
                 try {
-                    if (!name.isEmpty()) parsed.add(new RaceWeekend.Session(name, java.time.Instant.parse(s.optString("start", ""))));
+                    java.time.Instant start = java.time.Instant.parse(s.optString("start", ""));
+                    if (!name.isEmpty() && RaceWeekend.plausible(start)) parsed.add(new RaceWeekend.Session(name, start));
                 } catch (java.time.format.DateTimeParseException ignored) {
                     // a session without a readable start time cannot be counted down
                 }
@@ -857,8 +862,9 @@ final class Config {
         if (json == null) {
             copy.delete();
         } else {
-            try (FileOutputStream out = new FileOutputStream(copy)) {
-                out.write(json.toString().getBytes(StandardCharsets.UTF_8));
+            // The file as it was pushed, not json.toString(): that is null for a list with NaN in it.
+            try {
+                Files.copy(file.toPath(), copy.toPath(), StandardCopyOption.REPLACE_EXISTING);
             } catch (IOException e) {
                 Log.w(TAG, "could not keep a copy of " + file + ": " + e.getMessage());
             }
@@ -879,7 +885,8 @@ final class Config {
             String text = new String(buf, 0, n, StandardCharsets.UTF_8);
             if (text.startsWith("\uFEFF")) text = text.substring(1);   // Windows editors add a BOM
             return new JSONObject(text);
-        } catch (Exception e) {
+        } catch (Exception | StackOverflowError e) {
+            // The parser calls itself for each level, so deep enough nesting ends in an Error.
             Log.w(TAG, "ignoring " + file + ": " + e.getMessage());
             return null;
         }
@@ -931,6 +938,7 @@ final class Config {
         Object v = o.opt(key);
         if (!(v instanceof Number)) return fallback;
         int i = ((Number) v).intValue();
+        if (i != ((Number) v).longValue()) return fallback;   // intValue() turns 4294967301 into 5
         return i < min || i > max ? fallback : i;
     }
 
@@ -965,8 +973,9 @@ final class Config {
         for (int i = 0; i < a.length(); i++) {
             Object item = a.opt(i);
             if (!(item instanceof Number)) return fallback;
-            out[i] = ((Number) item).intValue();
-            if (out[i] < 1) return fallback;
+            long code = ((Number) item).longValue();
+            if (code < 1 || code > Integer.MAX_VALUE) return fallback;
+            out[i] = (int) code;
         }
         return out;
     }

@@ -4,7 +4,6 @@ import android.animation.ArgbEvaluator;
 import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.Dialog;
-import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
@@ -52,6 +51,7 @@ import android.text.Spanned;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.text.style.ForegroundColorSpan;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -126,7 +126,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private long idleClockMs;
     /** Back on Home opens ClockActivity (config.xml, back_opens_clock). */
     private boolean backOpensClock;
-    private final Runnable showIdleClock = () -> startActivity(new Intent(this, ClockActivity.class));
+    private final Runnable showIdleClock = () -> SafeCalls.start(this, new Intent(this, ClockActivity.class));
     private String liveTvAction;
     private String liveTvInputId;
     /** The app library is on (config.xml, app_library): only then can the tile menu take an app off Home. */
@@ -478,6 +478,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        dropUnreadableExtras();
         setContentView(R.layout.activity_main);
         density = getResources().getDisplayMetrics().density;
         // config.xml, overlaid by config.json from a pushed theme (see Config and tools/theme.sh).
@@ -1010,11 +1011,13 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         TvInputManager tim = (TvInputManager) getSystemService(TV_INPUT_SERVICE);
         if (tim != null) tim.registerCallback(inputCallback, handler);
         if (cm != null) {
-            cm.registerDefaultNetworkCallback(networkCallback);
-            cm.registerNetworkCallback(new NetworkRequest.Builder()
+            // Android limits the callbacks per app and Android 11 can refuse the caller, both with an exception; the
+            // network pill is still refreshed on every resume.
+            SafeCalls.run("watching the network", () -> cm.registerDefaultNetworkCallback(networkCallback));
+            SafeCalls.run("watching the VPN", () -> cm.registerNetworkCallback(new NetworkRequest.Builder()
                     .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
                     .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-                    .build(), vpnCallback);
+                    .build(), vpnCallback));
         }
         // Not after recreate(): the launch intent survives it and would open the settings again.
         if (savedInstanceState == null && !openLauncherSettingsIfAsked(getIntent()) && !openLibraryIfAsked(getIntent())) {
@@ -1218,6 +1221,19 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             settingsRecreationPending = true;
             settingsRevision = settingsRevision();
             recreate();
+        }
+    }
+
+    /**
+     * Any app can start Home, with extras of a class this one does not have. Reading such an extra throws, and up to
+     * Android 12 reading any other beside it; EXTRA_REORDER is read from this intent whenever Home takes the focus.
+     */
+    private void dropUnreadableExtras() {
+        try {
+            getIntent().getBooleanExtra(LauncherSettingsActivity.EXTRA_REORDER, false);
+        } catch (RuntimeException e) {
+            Log.w("TvHome", "Home was started with unreadable extras: " + e.getClass().getSimpleName());
+            setIntent(new Intent(Intent.ACTION_MAIN));
         }
     }
 
@@ -1468,8 +1484,9 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         TvInputManager tim = (TvInputManager) getSystemService(TV_INPUT_SERVICE);
         if (tim != null) tim.unregisterCallback(inputCallback);
         if (cm != null) {
-            cm.unregisterNetworkCallback(networkCallback);
-            cm.unregisterNetworkCallback(vpnCallback);
+            // Throws for one that was never registered.
+            SafeCalls.run("leaving the network", () -> cm.unregisterNetworkCallback(networkCallback));
+            SafeCalls.run("leaving the VPN", () -> cm.unregisterNetworkCallback(vpnCallback));
         }
     }
 
@@ -1848,7 +1865,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
         // Home screen: Back goes nowhere, unless back_opens_clock is on.
-        if (backOpensClock) startActivity(new Intent(this, ClockActivity.class));
+        if (backOpensClock) SafeCalls.start(this, new Intent(this, ClockActivity.class));
     }
 
     // ---- glass highlight -------------------------------------------------------------------------
@@ -3353,8 +3370,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         boolean any = liveTvIntent() != null || !sourcePanelService.isEmpty()
                 || (coocaaSources && !CoocaaSources.list(this).isEmpty());
         TvInputManager tim = (TvInputManager) getSystemService(TV_INPUT_SERVICE);
-        if (!any && tim != null) {
-            for (TvInputInfo info : tim.getTvInputList()) {
+        if (!any) {
+            for (TvInputInfo info : SafeCalls.inputs(tim)) {
                 // Inputs hidden in Settings > Inputs are left out of the menu, so they don't count here either.
                 if (info.isPassthroughInput() && !info.isHidden(this)) {
                     any = true;
@@ -3451,10 +3468,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     }
 
     private void open(Intent i) {
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        try {
-            startActivity(i);
-        } catch (ActivityNotFoundException | SecurityException e) {
+        if (!SafeCalls.start(this, i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))) {
             Toast.makeText(this, R.string.not_available, Toast.LENGTH_SHORT).show();
         }
     }
@@ -3491,23 +3505,15 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         }
         Integer source = mappedSource(sourceId);
         if (source != null && source >= 0 && !inputAction.isEmpty()) {
-            try {
-                startActivity(inputActionIntent().putExtra("input", source.intValue())
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-                return;
-            } catch (ActivityNotFoundException | SecurityException e) {
-                // fall through to the standard way
-            }
+            if (SafeCalls.start(this, inputActionIntent().putExtra("input", source.intValue())
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))) return;
+            // else the standard way
         } else if (source == null && InputSources.isComponent(inputAction)) {
             // An activity named in input_action is the vendor's own source picker (Xiaomi: tvplayer's
             // ExternalSourceActivity). Its firmware answers the standard channel URI with "unsupported", so the
             // row goes straight there; the picker is the overlay the remote's Source button opens.
-            try {
-                startActivity(inputActionIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-                return;
-            } catch (ActivityNotFoundException | SecurityException e) {
-                // fall through to the standard way
-            }
+            if (SafeCalls.start(this, inputActionIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))) return;
+            // else the standard way
         }
         Uri uri = TvContract.buildChannelUriForPassthroughInput(inputId);
         Intent view = (inputUriScheme.isEmpty()
@@ -3516,21 +3522,11 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         // Aim it at the TV app first: apps installed later (a streaming app, a file manager) can claim the same
         // channel URI too, and with two or more handlers Android shows a chooser instead of the input (WhaleOS).
-        if (!liveTvPkg.isEmpty()) {
-            try {
-                startActivity(new Intent(view).setPackage(liveTvPkg));
-                return;
-            } catch (ActivityNotFoundException | SecurityException ignored) {
-            }
-        }
-        try {
-            startActivity(view);
+        if (!liveTvPkg.isEmpty() && SafeCalls.start(this, new Intent(view).setPackage(liveTvPkg))) return;
+        if (SafeCalls.start(this, view)) return;
+        if (inputAction.isEmpty()) {
+            Toast.makeText(this, R.string.not_available, Toast.LENGTH_SHORT).show();
             return;
-        } catch (ActivityNotFoundException | SecurityException e) {
-            if (inputAction.isEmpty()) {
-                Toast.makeText(this, R.string.not_available, Toast.LENGTH_SHORT).show();
-                return;
-            }
         }
         open(inputActionIntent().setDataAndType(uri, "vnd.android.cursor.item/channel"));
     }
@@ -3574,7 +3570,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         boolean tunerIsHw = false;
         boolean tunerIsAnalog = false;
         if (tim != null) {
-            List<TvInputInfo> inputs = new ArrayList<>(tim.getTvInputList());
+            List<TvInputInfo> inputs = new ArrayList<>(SafeCalls.inputs(tim));
             // HDMI ports first in port order, then AV and the rest.
             Collections.sort(inputs, (a, b) -> {
                 boolean ha = a.getType() == TvInputInfo.TYPE_HDMI, hb = b.getType() == TvInputInfo.TYPE_HDMI;

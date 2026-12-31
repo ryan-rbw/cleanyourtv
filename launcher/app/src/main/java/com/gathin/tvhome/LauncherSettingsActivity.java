@@ -2,7 +2,6 @@ package com.gathin.tvhome;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -328,9 +327,7 @@ public final class LauncherSettingsActivity extends Activity {
     }
 
     private void open(Intent intent) {
-        try {
-            startActivity(intent);
-        } catch (ActivityNotFoundException | SecurityException e) {
+        if (!SafeCalls.start(this, intent)) {
             Toast.makeText(this, R.string.not_available, Toast.LENGTH_LONG).show();
         }
     }
