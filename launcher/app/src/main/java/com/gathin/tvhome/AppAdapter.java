@@ -1,7 +1,6 @@
 package com.gathin.tvhome;
 
 import android.app.Activity;
-import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -22,6 +21,7 @@ import android.net.Uri;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
+import android.util.Log;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -304,15 +304,22 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             String label = card != null ? card.label : Cards.cleanLabel(
                     appLabels.containsKey(pkg) ? appLabels.get(pkg) : String.valueOf(ri.loadLabel(pm)), pkg);
             if (!seen.add(pkg + '\n' + label)) continue;
-            Drawable banner = null;
-            // uniform_tiles draws the icon, so an app's banner is never loaded. A module card keeps its banner.
-            if (!(uniformTiles && card == null)) {
-                banner = bundledBanner(appBanners.get(pkg));
-                if (banner == null) banner = iconTiles.contains(pkg) ? iconBanner(ri.loadIcon(pm)) : fitted(loadBanner(pm, ri));
+            Drawable banner = null, icon;
+            try {
+                // uniform_tiles draws the icon, so an app's banner is never loaded. A module card keeps its banner.
+                if (!(uniformTiles && card == null)) {
+                    banner = bundledBanner(appBanners.get(pkg));
+                    if (banner == null) banner = iconTiles.contains(pkg) ? iconBanner(ri.loadIcon(pm)) : fitted(loadBanner(pm, ri));
+                }
+                // The icon is only drawn (and sampled for the glow) when there is no banner, so a tile with a
+                // banner skips loading and decoding it.
+                icon = banner == null ? ri.loadIcon(pm) : null;
+            } catch (RuntimeException | OutOfMemoryError e) {
+                // The pictures are the app's own: a broken or enormous one costs that app its artwork, not Home.
+                Log.w("TvHome", "no artwork for " + pkg + ": " + e.getClass().getSimpleName());
+                banner = null;
+                icon = pm.getDefaultActivityIcon();
             }
-            // The icon is only drawn (and sampled for the glow) when there is no banner, so a tile with a
-            // banner skips loading and decoding it.
-            Drawable icon = banner == null ? ri.loadIcon(pm) : null;
             if (card != null) {
                 fresh.add(new Entry(Entry.CARD, label, component, banner, icon, card.caption, card.accent));
             } else {
@@ -591,11 +598,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                 return true;
             }
             Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + e.pkg));
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            try {
-                ctx.startActivity(i);
-            } catch (ActivityNotFoundException ignored) {
-            }
+            SafeCalls.start(ctx, i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             return true;
         });
     }
@@ -604,7 +607,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     @SuppressWarnings("deprecation")
     private void launch(Entry e) {
         if (e.kind == Entry.HOME_SETTINGS) {
-            ctx.startActivity(new Intent(ctx, HomeSettingsActivity.class)
+            SafeCalls.start(ctx, new Intent(ctx, HomeSettingsActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             return;
         }
@@ -627,14 +630,13 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             Intent byAction = LaunchActions.intent(e.pkg, action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             if (ctx.getPackageManager().resolveActivity(byAction, 0) != null) i = byAction;
         }
-        try {
-            ctx.startActivity(i);
-            if (cinematic) LastOpened.record(ctx, e.pkg);
-            if (advancedEffects && !reducedMotion && ctx instanceof Activity) {
-                ((Activity) ctx).overridePendingTransition(R.anim.app_open_enter, R.anim.app_open_exit);
-            }
-        } catch (Exception ex) {
+        if (!SafeCalls.start(ctx, i)) {
             Toast.makeText(ctx, ctx.getString(R.string.cant_open, e.label), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (cinematic) LastOpened.record(ctx, e.pkg);
+        if (advancedEffects && !reducedMotion && ctx instanceof Activity) {
+            ((Activity) ctx).overridePendingTransition(R.anim.app_open_enter, R.anim.app_open_exit);
         }
     }
 

@@ -2,7 +2,6 @@ package com.gathin.tvhome;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
-import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -407,8 +406,9 @@ final class RemoteKeys {
             case "mute":
                 // The media stream a TV plays everything on, with its own volume bar, as a remote's mute button would.
                 AudioManager audio = ctx.getSystemService(AudioManager.class);
-                if (audio != null) audio.adjustStreamVolume(AudioManager.STREAM_MUSIC,
-                        AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI);
+                // Android refuses it with a SecurityException where it would change Do Not Disturb.
+                if (audio != null) SafeCalls.run("mute", () -> audio.adjustStreamVolume(AudioManager.STREAM_MUSIC,
+                        AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI));
                 break;
             case "screensaver":
                 // The screensaver chosen in the TV's settings, through the system's "start now" shortcut; the
@@ -438,12 +438,7 @@ final class RemoteKeys {
     }
 
     private static boolean start(Context ctx, Intent intent) {
-        try {
-            ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            return true;
-        } catch (ActivityNotFoundException | SecurityException ignored) {
-            return false;
-        }
+        return SafeCalls.start(ctx, intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
     }
 
     /**
@@ -462,11 +457,7 @@ final class RemoteKeys {
         if (INPUTS.equals(pkg)) {
             // This launcher's own Inputs menu, as InputsRequestActivity opens it: addressed to Home directly, so a
             // vendor input picker that also answers VIEW_INPUTS never turns it into a chooser.
-            try {
-                ctx.startActivity(new Intent(ctx, MainActivity.class).setAction(MainActivity.ACTION_VIEW_INPUTS)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            } catch (ActivityNotFoundException ignored) {
-            }
+            start(ctx, new Intent(ctx, MainActivity.class).setAction(MainActivity.ACTION_VIEW_INPUTS));
             return;
         }
         if (pkg.startsWith("action:")) {
@@ -494,33 +485,18 @@ final class RemoteKeys {
             // Aimed at the Live TV app first, as the Inputs menu does: an app that also claims the channel URI
             // (the Fluffy file manager on a TCL G03) turned the press into a chooser.
             String liveTv = Config.load(ctx).liveTvPackage;
-            if (liveTv != null && !liveTv.isEmpty()) {
-                try {
-                    ctx.startActivity(new Intent(view).setPackage(liveTv));
-                    return;
-                } catch (ActivityNotFoundException | SecurityException ignored) {
-                }
-            }
-            try {
-                ctx.startActivity(view);
-            } catch (ActivityNotFoundException | SecurityException ignored) {
-            }
+            if (liveTv != null && !liveTv.isEmpty() && start(ctx, new Intent(view).setPackage(liveTv))) return;
+            start(ctx, view);
             return;
         }
         ComponentName activity = isActivity(pkg) ? ComponentName.unflattenFromString(pkg) : null;
         if (activity != null) {
-            try {
-                ctx.startActivity(new Intent().setComponent(activity).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            } catch (ActivityNotFoundException | SecurityException ignored) {
-            }
+            SafeCalls.run("opening " + activity.flattenToShortString(), () ->
+                    ctx.startActivity(new Intent().setComponent(activity).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
             return;
         }
         Intent open = ctx.getPackageManager().getLeanbackLaunchIntentForPackage(pkg);
         if (open == null) open = ctx.getPackageManager().getLaunchIntentForPackage(pkg);
-        if (open == null) return;
-        try {
-            ctx.startActivity(open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-        } catch (ActivityNotFoundException | SecurityException ignored) {
-        }
+        if (open != null) start(ctx, open);
     }
 }
