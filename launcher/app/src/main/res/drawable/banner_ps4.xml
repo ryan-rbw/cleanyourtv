@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Banner for a TV input's tile (config.xml, app_banners). PS4: deep blue with the slanted body and light bar of the console. Original artwork. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="320dp" android:height="180dp" android:viewportWidth="320" android:viewportHeight="180">
+    <path android:pathData="M0,0H320V180H0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="0" android:startY="0" android:endX="320" android:endY="180"
+                android:startColor="#FF0B4FC4" android:endColor="#FF03143F" />
+        </aapt:attr>
+    </path>
+    <path android:pathData="M0,0H96L40,180H0Z"
+        android:fillColor="#73020A22" />
+    <path android:pathData="M96,-4L40,184"
+        android:strokeColor="#384DA3FF" android:strokeWidth="20" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M96,-4L40,184"
+        android:strokeColor="#805EB0FF" android:strokeWidth="9" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M96,-4L40,184"
+        android:strokeColor="#FFD6ECFF" android:strokeWidth="3" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M288,18l19,33h-38Z"
+        android:strokeColor="#38FFFFFF" android:strokeWidth="4" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M271,129l30,30M301,129l-30,30"
+        android:strokeColor="#38FFFFFF" android:strokeWidth="4" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M96,120V60H120a16,16 0 0 1 0,32H96M188,60H165a15,15 0 0 0 0,30H175a15,15 0 0 1 0,30H152M238,120V60L208,102H250"
+        android:strokeColor="#FFFFFFFF" android:strokeWidth="11" android:strokeLineCap="round" android:strokeLineJoin="round" />
+</vector>
