@@ -793,7 +793,8 @@ final class Config {
                 if (s == null) continue;
                 String name = s.optString("name", "").trim();
                 try {
-                    if (!name.isEmpty()) parsed.add(new RaceWeekend.Session(name, java.time.Instant.parse(s.optString("start", ""))));
+                    java.time.Instant start = java.time.Instant.parse(s.optString("start", ""));
+                    if (!name.isEmpty() && RaceWeekend.plausible(start)) parsed.add(new RaceWeekend.Session(name, start));
                 } catch (java.time.format.DateTimeParseException ignored) {
                     // a session without a readable start time cannot be counted down
                 }
@@ -852,13 +853,15 @@ final class Config {
      */
     private static JSONObject readOverlay(Context ctx, File file, boolean mounted) {
         File copy = new File(ctx.getFilesDir(), FILE_NAME);
-        if (!mounted) return read(copy);
-        JSONObject json = read(file);
+        if (!mounted) return parse(copy, read(copy));
+        String text = read(file);
+        JSONObject json = parse(file, text);
         if (json == null) {
             copy.delete();
         } else {
+            // The text as it was pushed, not json.toString(): that is null for a list with NaN in it.
             try (FileOutputStream out = new FileOutputStream(copy)) {
-                out.write(json.toString().getBytes(StandardCharsets.UTF_8));
+                out.write(text.getBytes(StandardCharsets.UTF_8));
             } catch (IOException e) {
                 Log.w(TAG, "could not keep a copy of " + file + ": " + e.getMessage());
             }
@@ -866,7 +869,8 @@ final class Config {
         return json;
     }
 
-    private static JSONObject read(File file) {
+    /** The file's text, or null when it is missing, too big or unreadable. */
+    private static String read(File file) {
         if (file == null || !file.isFile()) return null;
         if (file.length() > 64 * 1024) {
             Log.w(TAG, "ignoring " + file + ": larger than 64 KB");
@@ -877,10 +881,20 @@ final class Config {
             int n = 0, r;
             while (n < buf.length && (r = in.read(buf, n, buf.length - n)) > 0) n += r;
             String text = new String(buf, 0, n, StandardCharsets.UTF_8);
-            if (text.startsWith("\uFEFF")) text = text.substring(1);   // Windows editors add a BOM
-            return new JSONObject(text);
+            return text.startsWith("\uFEFF") ? text.substring(1) : text;   // Windows editors add a BOM
         } catch (Exception e) {
             Log.w(TAG, "ignoring " + file + ": " + e.getMessage());
+            return null;
+        }
+    }
+
+    /** The theme in {@code text}, or null. The parser recurses, so deep enough nesting runs it out of stack: an Error. */
+    private static JSONObject parse(File file, String text) {
+        if (text == null) return null;
+        try {
+            return new JSONObject(text);
+        } catch (JSONException | StackOverflowError e) {
+            Log.w(TAG, "ignoring " + file + ": " + (e instanceof JSONException ? "not a JSON object" : "nested too deep"));
             return null;
         }
     }
@@ -930,8 +944,8 @@ final class Config {
     private static int integer(JSONObject o, String key, int fallback, int min, int max) {
         Object v = o.opt(key);
         if (!(v instanceof Number)) return fallback;
-        int i = ((Number) v).intValue();
-        return i < min || i > max ? fallback : i;
+        long i = ((Number) v).longValue();   // not intValue(), which turns 4294967301 into 5
+        return i < min || i > max ? fallback : (int) i;
     }
 
     private static int color(JSONObject o, String key, int fallback) {
@@ -965,8 +979,9 @@ final class Config {
         for (int i = 0; i < a.length(); i++) {
             Object item = a.opt(i);
             if (!(item instanceof Number)) return fallback;
-            out[i] = ((Number) item).intValue();
-            if (out[i] < 1) return fallback;
+            long code = ((Number) item).longValue();
+            if (code < 1 || code > Integer.MAX_VALUE) return fallback;
+            out[i] = (int) code;
         }
         return out;
     }

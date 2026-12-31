@@ -14,12 +14,15 @@ final class LauncherLocale {
     // Subtags after the language, so "sr-Latn" and "ar-EG-u-nu-latn" (Arabic with Western digits) pass too.
     private static final Pattern TAG = Pattern.compile("[a-z]{2,3}(-[A-Za-z0-9]{1,8})*");
 
+    /** Real tags are far shorter; matching a very long one can run the regex engine out of stack. */
+    private static final int MAX_LENGTH = 100;
+
     private LauncherLocale() {
     }
 
     /** The Locale for a config tag such as "vi", "pt-BR" or "ar-EG-u-nu-latn", or null for "" or anything that is not a plain tag. */
     static Locale parse(String tag) {
-        if (tag == null || !TAG.matcher(tag.trim()).matches()) return null;
+        if (tag == null || tag.length() > MAX_LENGTH || !TAG.matcher(tag.trim()).matches()) return null;
         return Locale.forLanguageTag(tag.trim());
     }
 
