@@ -46,7 +46,10 @@ class A8hTest(unittest.TestCase):
         self.assertEqual(config["dock_apps"], ["com.netflix.ninja", "com.google.android.youtube.tv",
                                                "com.spotify.tv.android", "org.jellyfin.androidtv"])
         self.assertGreater(config["home_idle_clock_minutes"], 0)
-        self.assertFalse(config["clock_glow"] or config["clock_wallpaper"] or config["wallpaper"])
+        self.assertFalse(config["clock_glow"] or config["ambient_glow"])
+        # Pictures are fine on an OLED only while they keep changing and the clock's are darkened.
+        self.assertTrue(0 < config["wallpaper_rotation_minutes"] <= 10)
+        self.assertGreaterEqual(config["clock_wallpaper_dim"], 40)
 
 
 class LockTest(unittest.TestCase):

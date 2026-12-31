@@ -7,9 +7,15 @@
   ],
   "live_tv_package": "com.sony.dtv.tvx",
   "background_color": "#000000",
-  "wallpaper": false,
+  "wallpaper": true,
   "home_idle_clock_minutes": 5,
-  "clock_wallpaper": false,
+  "clock_wallpaper": true,
   "clock_glow": false,
-  "fill_dock": false
+  "fill_dock": false,
+  "wallpaper_rotation_minutes": 10,
+  "wallpaper_order": "shuffle",
+  "wallpaper_true_color": true,
+  "clock_wallpaper_dim": 40,
+  "ambient_glow": false,
+  "columns": 6
 }
