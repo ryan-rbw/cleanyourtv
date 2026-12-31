@@ -6,7 +6,7 @@ Voice search, casting, AirPlay, HomeKit and the streaming apps stay. **Not appli
 | File | What it is |
 |---|---|
 | [`debloat.txt`](debloat.txt) | 18 packages to turn off. It names its TV, so `tools/disable.sh` refuses any other. |
-| [`config.json`](config.json) | Launcher settings: Sony's Live TV app, plain black, and a moving clock after 5 idle minutes against burn-in. |
+| [`config.json`](config.json) | Launcher settings: Netflix, YouTube, Spotify and Jellyfin in the dock, Sony's Live TV app, plain black, and a moving clock after 5 idle minutes against burn-in. |
 
 ## Set up the computer once
 

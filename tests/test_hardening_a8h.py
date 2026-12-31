@@ -43,6 +43,8 @@ class A8hTest(unittest.TestCase):
         documented = (ROOT / "themes" / "README.md").read_text()
         self.assertEqual([key for key in config if f"`{key}`" not in documented], [])
         self.assertEqual(config["live_tv_package"], "com.sony.dtv.tvx")
+        self.assertEqual(config["dock_apps"], ["com.netflix.ninja", "com.google.android.youtube.tv",
+                                               "com.spotify.tv.android", "org.jellyfin.androidtv"])
         self.assertGreater(config["home_idle_clock_minutes"], 0)
         self.assertFalse(config["clock_glow"] or config["clock_wallpaper"] or config["wallpaper"])
 
