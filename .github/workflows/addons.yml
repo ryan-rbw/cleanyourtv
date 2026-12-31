@@ -31,6 +31,9 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
+          set -euo pipefail   # a git diff that fails must fail the job, not read as "no add-on changed"
+          # The first push of a branch has no commit before it (all zeroes): build every add-on then.
+          git cat-file -e "$BASE^{commit}" 2>/dev/null || BASE=$(git hash-object -t tree /dev/null)
           changed=$(git diff --name-only "$BASE" HEAD -- addons | awk -F/ 'NF>2 {print $2}' | sort -u)
           [ -z "$changed" ] && { echo "no add-on changed"; exit 0; }
           for a in $changed; do
