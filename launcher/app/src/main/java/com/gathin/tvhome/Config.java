@@ -13,15 +13,17 @@ import org.json.JSONObject;
 
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -708,6 +710,8 @@ final class Config {
             glowStyle = string(json, "glow_style", glowStyle);
             glassStyle = string(json, "glass_style", glassStyle);
         }
+        // Listed twice is still one button: each is laid out when Home starts.
+        topBarApps = new ArrayList<>(new LinkedHashSet<>(topBarApps));
         // A top-bar app is moved there, not copied: it leaves the grid.
         for (String pkg : topBarApps) if (!hidden.contains(pkg)) hidden.add(pkg);
         // A theme push or reset invalidates choices made on the TV. On first use, remember the
@@ -853,15 +857,14 @@ final class Config {
      */
     private static JSONObject readOverlay(Context ctx, File file, boolean mounted) {
         File copy = new File(ctx.getFilesDir(), FILE_NAME);
-        if (!mounted) return parse(copy, read(copy));
-        String text = read(file);
-        JSONObject json = parse(file, text);
+        if (!mounted) return read(copy);
+        JSONObject json = read(file);
         if (json == null) {
             copy.delete();
         } else {
-            // The text as it was pushed, not json.toString(): that is null for a list with NaN in it.
-            try (FileOutputStream out = new FileOutputStream(copy)) {
-                out.write(text.getBytes(StandardCharsets.UTF_8));
+            // The file as it was pushed, not json.toString(): that is null for a list with NaN in it.
+            try {
+                Files.copy(file.toPath(), copy.toPath(), StandardCopyOption.REPLACE_EXISTING);
             } catch (IOException e) {
                 Log.w(TAG, "could not keep a copy of " + file + ": " + e.getMessage());
             }
@@ -869,8 +872,7 @@ final class Config {
         return json;
     }
 
-    /** The file's text, or null when it is missing, too big or unreadable. */
-    private static String read(File file) {
+    private static JSONObject read(File file) {
         if (file == null || !file.isFile()) return null;
         if (file.length() > 64 * 1024) {
             Log.w(TAG, "ignoring " + file + ": larger than 64 KB");
@@ -881,20 +883,11 @@ final class Config {
             int n = 0, r;
             while (n < buf.length && (r = in.read(buf, n, buf.length - n)) > 0) n += r;
             String text = new String(buf, 0, n, StandardCharsets.UTF_8);
-            return text.startsWith("\uFEFF") ? text.substring(1) : text;   // Windows editors add a BOM
-        } catch (Exception e) {
-            Log.w(TAG, "ignoring " + file + ": " + e.getMessage());
-            return null;
-        }
-    }
-
-    /** The theme in {@code text}, or null. The parser recurses, so deep enough nesting runs it out of stack: an Error. */
-    private static JSONObject parse(File file, String text) {
-        if (text == null) return null;
-        try {
+            if (text.startsWith("\uFEFF")) text = text.substring(1);   // Windows editors add a BOM
             return new JSONObject(text);
-        } catch (JSONException | StackOverflowError e) {
-            Log.w(TAG, "ignoring " + file + ": " + (e instanceof JSONException ? "not a JSON object" : "nested too deep"));
+        } catch (Exception | StackOverflowError e) {
+            // The parser calls itself for each level, so deep enough nesting ends in an Error.
+            Log.w(TAG, "ignoring " + file + ": " + e.getMessage());
             return null;
         }
     }
@@ -944,8 +937,9 @@ final class Config {
     private static int integer(JSONObject o, String key, int fallback, int min, int max) {
         Object v = o.opt(key);
         if (!(v instanceof Number)) return fallback;
-        long i = ((Number) v).longValue();   // not intValue(), which turns 4294967301 into 5
-        return i < min || i > max ? fallback : (int) i;
+        int i = ((Number) v).intValue();
+        if (i != ((Number) v).longValue()) return fallback;   // intValue() turns 4294967301 into 5
+        return i < min || i > max ? fallback : i;
     }
 
     private static int color(JSONObject o, String key, int fallback) {

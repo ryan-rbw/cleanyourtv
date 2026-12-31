@@ -80,6 +80,12 @@ public class ConfigHostileTest {
         assertTrue(raceNow(Instant.now().toString()) != null);
     }
 
+    /** 64 KB holds one installed app thousands of times, and each one would be a button laid out at every start. */
+    @Test public void aTopBarAppListedAgainIsOneButton() {
+        assertEquals(java.util.Arrays.asList("com.a", "com.b"), ThemeFolder.config("{\"top_bar_apps\": [\"com.a\", \"com.b\""
+                + repeat(", \"com.a\"", 4_000) + "]}").topBarApps);
+    }
+
     @Test public void anOverlongLocaleKeepsTheTvsLanguage() {
         assertNull(LauncherLocale.parse("en" + repeat("-a", 20_000)));
     }
