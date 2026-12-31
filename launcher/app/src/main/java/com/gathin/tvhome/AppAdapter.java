@@ -324,8 +324,9 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         // Added in config order, which the stable sort below keeps.
         for (Map.Entry<String, String> input : inputTiles.entrySet()) {
             String label = Cards.cleanLabel(input.getValue(), input.getKey());
+            Drawable banner = bundledBanner(appBanners.get(input.getKey()));
             Entry tile = new Entry(Entry.INPUT, label, new ComponentName(ctx, "input:" + input.getKey()),
-                    null, ctx.getDrawable(InputTiles.icon(label)), null, 0xFF6E6E73);
+                    banner, banner == null ? ctx.getDrawable(InputTiles.icon(label)) : null, null, 0xFF6E6E73);
             tile.inputId = input.getKey();
             fresh.add(tile);
         }

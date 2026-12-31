@@ -104,6 +104,24 @@ public class InputTilesTest {
         assertEquals(Collections.singletonList(HDMI3), opened.inputs);
     }
 
+    @Test public void anInputTileTakesABundledBannerAndKeepsItsIconWithoutOne() {
+        com.gathin.tvhome.Config cfg = ThemeFolder.config("{" + TILES + ", \"app_banners\": [\"" + HDMI3 + "=banner_ps5\", \""
+                + HDMI2 + "=banner_missing\"]}");
+        AppAdapter adapter = new AppAdapter(ThemeFolder.context(), new Opened(), 4, cfg);
+        adapter.reload(Collections.emptyList(), Collections.emptyList());
+        android.widget.FrameLayout parent = new android.widget.FrameLayout(ThemeFolder.context());
+        AppAdapter.Holder holder = (AppAdapter.Holder) adapter.onCreateViewHolder(parent, 0);
+
+        adapter.onBindViewHolder(holder, labels(adapter).indexOf("PS5"));
+        assertEquals(View.VISIBLE, holder.banner.getVisibility());
+        assertEquals(R.drawable.banner_ps5, shadowOf(holder.banner.getDrawable()).getCreatedFromResId());
+        assertEquals("the name is still there to read out", "PS5", holder.name.getText().toString());
+
+        adapter.onBindViewHolder(holder, labels(adapter).indexOf("PS4"));
+        assertEquals(View.GONE, holder.banner.getVisibility());
+        assertEquals(View.VISIBLE, holder.icon.getVisibility());
+    }
+
     @Test public void homeAsksTheLiveTvAppForTheInput() {
         TestApps.install("com.example.a", Intent.CATEGORY_LEANBACK_LAUNCHER);
         ThemeFolder.config("{" + TILES + ", \"live_tv_package\": \"com.example.tv\"}");
