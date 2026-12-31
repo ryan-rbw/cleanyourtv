@@ -43,6 +43,8 @@ class AdbSecureWarningTest(unittest.TestCase):
                     'case "$*" in\n'
                     f'  *getprop*) {getprop} ;;\n'
                     '  *recovery.py*) exit 0 ;;\n'
+                    # The read-back: the listed packages are off, something else is on.
+                    '  *"pm list packages -e"*) echo package:com.example.other ;;\n'
                     '  *--batch*) cat > "$CAPTURE" ;;\n'
                     'esac\n')
                 client.chmod(0o755)

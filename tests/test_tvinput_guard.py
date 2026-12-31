@@ -25,7 +25,7 @@ BATCH = ["pm disable-user --user 0 com.example.before",
 
 
 class TvInputGuardTest(unittest.TestCase):
-    def run_disable(self, providers, extra_env=None, exit_code=0, eol="\n"):
+    def run_disable(self, providers, extra_env=None, exit_code=0, eol="\n", status=0):
         """Run the real disable.sh against a fake tv.py client.
 
         The fake answers the TV_INPUT_HARDWARE lookup with `providers` and tells every other command
@@ -53,8 +53,8 @@ class TvInputGuardTest(unittest.TestCase):
                 '  *resolve-activity*) echo "com.google.android.tvlauncher/.MainActivity" ;;\n'
                 '  *query-activities*) echo "  com.google.android.tvlauncher/.MainActivity" ;;\n'
                 '  *getprop*) echo 1 ;;\n'
-                # The read-back after the batch (#1376) answers nothing, so CAPTURE keeps the batch.
-                '  *"pm list packages -e"*) ;;\n'
+                # The read-back after the batch (#1376): the listed packages are off, something else is on.
+                '  *"pm list packages -e"*) echo package:com.example.other ;;\n'
                 # recovery.py --save and the batch: the batch is the last write, so CAPTURE holds it.
                 '  *) cat > "$CAPTURE" ;;\n'
                 "esac\n")
@@ -66,12 +66,12 @@ class TvInputGuardTest(unittest.TestCase):
                 raise unittest.SkipTest("disable.sh is a POSIX script; it needs bash")
             result = subprocess.run(["bash", str(tools / "disable.sh"), "debloat.txt"], cwd=repo,
                                     env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
-            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.returncode, status, result.stderr)
             commands = capture.read_text().splitlines() if capture.exists() else []
             return commands, result.stderr
 
     def test_input_package_is_skipped(self):
-        commands, stderr = self.run_disable([MEDIATEK])
+        commands, stderr = self.run_disable([MEDIATEK], status=3)
         self.assertEqual(commands, ["pm disable-user --user 0 com.example.before",
                                     "pm disable-user --user 0 com.example.after",
                                     "pm list packages -d"])
@@ -83,13 +83,13 @@ class TvInputGuardTest(unittest.TestCase):
         # The permission alone is a loose test: a preloaded app can ask for it and drive no input
         # (a MediaTek USB media player on a Vestel shandao set). The owner is the one who has to
         # judge that, so the message has to name the check that settles it.
-        _, stderr = self.run_disable([MEDIATEK])
+        _, stderr = self.run_disable([MEDIATEK], status=3)
         self.assertIn("pm query-services --components -a android.media.tv.TvInputService", stderr)
         self.assertIn("false positive", stderr)
 
     def test_crlf_from_adb_still_matches(self):
         # adb can end a line with CRLF; a stray CR would leave the name unmatched and the port broken.
-        commands, stderr = self.run_disable([MEDIATEK], eol="\r\n")
+        commands, stderr = self.run_disable([MEDIATEK], eol="\r\n", status=3)
         self.assertNotIn(f"pm disable-user --user 0 {MEDIATEK}", commands)
         self.assertIn(f"Skipping {MEDIATEK}", stderr)
 
@@ -112,7 +112,7 @@ class TvInputGuardTest(unittest.TestCase):
 
     def test_only_names_from_the_list_are_matched(self):
         # A package the TV reports that is not in this list must not lose a line or add one.
-        commands, stderr = self.run_disable([MEDIATEK, "com.android.tv"])
+        commands, stderr = self.run_disable([MEDIATEK, "com.android.tv"], status=3)
         self.assertEqual(commands, ["pm disable-user --user 0 com.example.before",
                                     "pm disable-user --user 0 com.example.after",
                                     "pm list packages -d"])

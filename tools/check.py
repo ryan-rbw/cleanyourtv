@@ -9,8 +9,9 @@ A firmware update re-enables listed packages, hands Home back to the stock launc
 preloads, and nothing in this repo notices: nobody runs disable.sh again, and restore.sh would undo
 the cleanup instead of redoing it. This command compares the TV with the list and exits 1 when the
 TV drifted, so it fits a cron job; --fix applies the list again. It never writes a recovery record of
-its own (a record of the TV after cleanup would make undo leave the whole list disabled), but when
-this TV and list have one, it first adds what disable.sh would: the names the list gained since then,
+its own (a record of the TV after cleanup would make undo leave the whole list disabled), so without one,
+or with one restore.sh has already put back, it refuses to disable anything: run tools/disable.sh, which
+records first. With a record, it first adds what disable.sh would: the names the list gained since then,
 and a package the record calls absent that is installed and enabled now. Undo then still means undo.
 
 It compares the TV with the list, not the record: the record holds what the TV looked like *before*
@@ -531,9 +532,20 @@ def main():
             # --fix disabled the new names without recording them for restore.sh.
             host = (os.environ.get("TV_HOST") or "").strip()
             path = recovery.find_record(list_path, host)
-            if path.exists():
+            record = recovery.load_record(path) if path.exists() else None
+            if back_on and (record is None or recovery.restored_marker(path).exists()):
+                why = ("the recovery record for this TV and list has already been restored" if record else
+                       "there is no recovery record for this TV and list")
+                sys.stderr.write(f"{why}, so nothing was changed on the TV: restore.sh could not put back "
+                                 f"what --fix disables. Run tools/disable.sh {list_path}, which records the "
+                                 f"TV first.\n")
+                for tag, other in ([] if record else recovery.records_under_other_addresses(list_path, path)):
+                    sys.stderr.write(f"a record for this same list is under {tag}: {other}. If this is that TV "
+                                     f"on a new address, move it to {path} instead.\n")
+                return 2
+            if record:
                 try:
-                    recovery.extend_record(path, recovery.load_record(path), listed, installed, disabled)
+                    recovery.extend_record(path, record, listed, installed, disabled)
                 except OSError as e:
                     sys.stderr.write(f"could not update the recovery record ({e}), so nothing was "
                                      f"changed on the TV: without it, restore.sh would leave what "

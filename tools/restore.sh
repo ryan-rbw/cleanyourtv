@@ -5,7 +5,8 @@
 #
 # Usage: TV_HOST=192.168.1.50 tools/restore.sh examples/xiaomi-mi-tv-4a/debloat.txt [stock.launcher.package]
 #
-# Exit status: 0 the recorded states are back; 1 the restore did not finish, or the TV read back a package
+# Exit status: 0 the recorded states are back and the TV confirmed it; 3 the commands went through but the
+# TV did not answer the check, so look before relying on it; 1 the restore did not finish, or the TV read back a package
 # still disabled or another Home; 2 the command line is not a
 # list plus an optional stock launcher package - no list word at all, an empty one, or a dash-led word
 # that is a flag somewhere else - so nothing was sent to the TV.
@@ -87,8 +88,9 @@ printf '%s\n' "$PLAN" | "$PY" -I tools/tv.py --batch
 # Read the TV back, as disable.sh does: tv.py --batch exits 0 when the TV refuses a line, so a pm enable
 # or a Home the firmware did not take ended the run with 0. A package the plan enables that is still
 # disabled for user 0, or a Home that does not resolve to the planned component, fails the run. A read
-# that fails or gives no component only says the check did not run.
+# that fails or gives no component is not a success either: the run ends with 3.
 FAILED=""
+UNVERIFIED=""
 WANT_ON="$(printf '%s\n' "$PLAN" | sed -n -E 's/^pm enable ([^[:space:]]+)$/\1/p')"
 if [ -n "$WANT_ON" ]; then
   if OFF="$("$PY" -I tools/tv.py 'pm list packages -d --user 0' 2>/dev/null)"; then
@@ -104,19 +106,30 @@ if [ -n "$WANT_ON" ]; then
   else
     echo "Could not check which packages are still disabled: compare 'pm list packages -d --user 0'" \
       "with the list by hand." >&2
+    UNVERIFIED=1
   fi
 fi
-# Only a component the plan names; the no-record fallback asks the TV to resolve the stock launcher.
-WANT_HOME="$(printf '%s\n' "$PLAN" \
+# The component the plan names (quoted when it holds a `$`), or, where the plan asks the TV to resolve the
+# stock launcher, that launcher's package: Home then has to be one of its activities.
+WANT_HOME="$(printf '%s\n' "$PLAN" | tr -d "'" \
   | sed -n -E 's/^cmd package set-home-activity --user 0 ([^$[:space:]][^[:space:]]*)$/\1/p' | tail -n 1)"
-if [ -n "$WANT_HOME" ]; then
+WANT_PKG="$(printf '%s\n' "$PLAN" \
+  | sed -n -E 's/^cmd package set-home-activity --user 0 \$\(.* ([A-Za-z0-9_.]+) \| tail -n 1\)$/\1/p' | tail -n 1)"
+if [ -n "$WANT_HOME$WANT_PKG" ]; then
   NOW="$("$PY" -I tools/tv.py 'cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME' \
     2>/dev/null | tr -d '\r' | tail -n 1)" || NOW=""
   # pkg/pkg.Activity and pkg/.Activity are the same component.
   short() { p=${1%%/*}; a=${1#*/}; case "$1" in */"$p".*) a=".${a#"$p".}" ;; esac; printf '%s\n' "$p/$a"; }
-  if ! printf '%s\n' "$NOW" | grep -qE '^[A-Za-z_][A-Za-z0-9_.]*/[A-Za-z0-9_.$]+$'; then
+  if ! grep -qE '^[A-Za-z_][A-Za-z0-9_.]*/[A-Za-z0-9_.$]+$' <<< "$NOW"; then
     echo "Could not check Home: the TV did not name the activity that answers it. Check it with" \
       "tools/tv.py 'cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME'." >&2
+    UNVERIFIED=1
+  elif [ -n "$WANT_PKG" ]; then
+    if [ "${NOW%%/*}" != "$WANT_PKG" ]; then
+      echo "Home did not go back: the TV resolves $NOW, and the stock launcher is $WANT_PKG. If this TV's" \
+        "stock launcher has another name, pass it: tools/restore.sh <list> <stock launcher package>." >&2
+      FAILED=1
+    fi
   elif [ "$(short "$NOW")" != "$(short "$WANT_HOME")" ]; then
     echo "Home did not go back: the TV resolves $NOW, and the record has $WANT_HOME. Run" \
       "tools/tv.py 'cmd package set-home-activity --user 0 $WANT_HOME' once by hand." >&2
@@ -124,3 +137,9 @@ if [ -n "$WANT_HOME" ]; then
   fi
 fi
 [ -z "$FAILED" ] || exit 1
+if [ -n "$UNVERIFIED" ]; then
+  echo "The restore was sent, but not confirmed. Once the TV answers (tools/tv.py --probe), run it again." >&2
+  exit 3
+fi
+# Verified: the next disable.sh run on this TV starts from what the TV looks like then.
+"$PY" -I tools/recovery.py --mark-restored "$LIST"

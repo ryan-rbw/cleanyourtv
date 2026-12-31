@@ -1,0 +1,40 @@
+# Sony XBR-65A8H (A8H OLED 2020, US; platform BRAVIA 4K UR3, device BRAVIA_UR3), Android TV 10
+# This owner's list: built-in streaming apps, voice search and casting stay. Not applied to the TV yet.
+# requires-device: BRAVIA_UR3
+#
+# Taken from examples/sony-bravia-4k-ur3/debloat.txt: its active lines without the assistant three, YouTube
+# Music, Play Games and Play Movies, plus lines from its commented blocks that several UR3 sets confirmed.
+#
+# Apply:   TV_HOST=<tv ip> tools/disable.sh tv/xbr-65a8h/debloat.txt
+# Undo:    TV_HOST=<tv ip> tools/restore.sh tv/xbr-65a8h/debloat.txt
+#
+# Never add: com.vewd.core.service (AirPlay crash-loops without it), com.sony.dtv.tvinput.*,
+# com.sony.dtv.braviasync*, com.sony.dtv.tvapi, com.sony.dtv.sonysystemservice, sonyvendorservice,
+# com.sony.dtv.tvx (Live TV), com.mediatek.dmagent (USB recording) and the updaters (com.sony.dtv.update,
+# .systemupdate, .oadservice).
+# USB Ethernet adapter on this TV? Comment out idd.agent and sonybugreportsys: with them off, one VH2 set lost
+# its wired network.
+
+# batch 1: tracking and ads
+tv.samba.ssm                                   # Samba TV: reports what is watched
+com.qterics.da.product
+com.sony.dtv.da.service
+com.sonyericsson.idd.agent                     # Sony usage reporting
+com.sony.dtv.usercontext
+com.sony.dtv.videoframeserver                  # reads Samba TV data and the programme guide
+
+# batch 2: promotions and feedback
+com.sony.dtv.promos
+com.sony.dtv.sonyselect
+com.sony.dtv.bivlinfo
+com.google.android.tvrecommendations           # only the stock launcher uses it
+com.google.android.feedback
+com.google.android.tv.bugreportsender
+com.sony.dtv.sonybugreportsys
+
+# batch 3: shop demo mode and partner app installs
+com.sony.dtv.demosupport
+com.sony.dtv.demosystemsupport
+com.sony.dtv.multiscreendemo
+android.autoinstalls.config.sony.bravia
+com.sony.dtv.tvlaunchercustomizer

@@ -22,8 +22,9 @@ tools\docker-build.ps1 -Project launcher -Tasks testReleaseUnitTest,lintRelease,
 The first run builds the image from `tools/docker/Dockerfile` (a few minutes, about 1.5 GB) and Gradle downloads its
 distribution into the `cleanyourtv-gradle` volume; later builds reuse both. On Linux and macOS the container runs as
 your user, so the build output is not owned by root. The Dockerfile pins its base image by digest and checks the
-command-line tools zip against the SHA-256 Google published for it, so every computer builds the same image and a
-download that was cut short or changed stops the build.
+command-line tools zip against the SHA-256 Google published for it, so a
+download that was cut short or changed stops the build. The Debian packages it installs are not pinned, so two images
+built months apart can differ in those.
 
 | Variable | Default | What it changes |
 |---|---|---|
@@ -78,7 +79,9 @@ with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`.
 
 - Build one app the same way every time, or
 - sign Docker builds with your native key: `HOST_KEY_DIR=~/.android tools/docker-build.sh`, or
-- uninstall the app on the TV once and install the new build (its settings on the TV are lost).
+- uninstall the app on the TV once and install the new build (its settings on the TV are lost). First run
+  `tools/restore.sh <list>` and see the stock launcher on the screen: the install turned it off, so removing the
+  launcher before that leaves the TV with no Home.
 
 That folder has to be one Docker can mount, so both twins refuse it before anything is built when it is not
 there or not written in full: Docker makes a missing folder itself (empty, and owned by root on Linux) and reads

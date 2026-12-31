@@ -1,0 +1,15 @@
+{
+  "dock_apps": [
+    "com.netflix.ninja",
+    "com.google.android.youtube.tv",
+    "com.amazon.amazonvideo.livingroom",
+    "com.disney.disneyplus",
+    "com.apple.atve.sony.appletv"
+  ],
+  "live_tv_package": "com.sony.dtv.tvx",
+  "background_color": "#000000",
+  "wallpaper": false,
+  "home_idle_clock_minutes": 5,
+  "clock_wallpaper": false,
+  "clock_glow": false
+}

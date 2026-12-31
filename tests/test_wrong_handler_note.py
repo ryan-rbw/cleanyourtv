@@ -101,7 +101,7 @@ class WrongHandlerDisableTest(unittest.TestCase):
 
     def test_a_line_in_the_main_list_is_skipped(self):
         with mock.patch.object(guard, "LIST", f"# My TV\ncom.example.before\n{ES}\ncom.example.after\n"):
-            commands, stderr = self.run_disable(handlers=ES_ANSWER)
+            commands, stderr = self.run_disable(handlers=ES_ANSWER, status=3)
         self.assertEqual(commands[:2], ["pm disable-user --user 0 com.example.before",
                                         "pm disable-user --user 0 com.example.after"])
         self.assertNotIn(f"pm disable-user --user 0 {ES}", commands)

@@ -21,7 +21,7 @@ HANDLERS = (f'printf "%s\\n" "1 activities found:" "  {LIVE_TV}/.MainActivity" =
 
 
 class HandlerGuardTest(unittest.TestCase):
-    def run_disable(self, handlers=HANDLERS, extra_env=None):
+    def run_disable(self, handlers=HANDLERS, extra_env=None, status=0):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp) / "repo"
             tools = repo / "tools"
@@ -36,6 +36,7 @@ class HandlerGuardTest(unittest.TestCase):
                 f'  *cursor.item/channel*) {handlers} ;;\n'
                 '  *resolve-activity*) echo "com.google.android.tvlauncher/.MainActivity" ;;\n'
                 '  *query-activities*) echo "  com.google.android.tvlauncher/.MainActivity" ;;\n'
+                '  *"pm list packages -e"*) echo package:com.example.other ;;\n'
                 '  *--batch*) cat > "$CAPTURE" ;;\n'
                 '  *) ;;\n'
                 'esac\n')
@@ -47,11 +48,11 @@ class HandlerGuardTest(unittest.TestCase):
                 raise unittest.SkipTest("disable.sh is a POSIX script; it needs bash")
             result = subprocess.run(["bash", str(tools / "disable.sh"), "debloat.txt"], cwd=repo,
                                     env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
-            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.returncode, status, result.stderr)
             return capture.read_text().splitlines(), result.stderr
 
     def test_keeps_the_input_and_settings_apps(self):
-        commands, stderr = self.run_disable()
+        commands, stderr = self.run_disable(status=3)   # listed packages stay on: not complete
         self.assertEqual(commands[:2], ["pm disable-user --user 0 com.example.before",
                                         "pm disable-user --user 0 com.example.after"])
         self.assertIn(f"Skipping {LIVE_TV}: the TV opens its HDMI/AV inputs", stderr)

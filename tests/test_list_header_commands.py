@@ -355,6 +355,7 @@ class AnkerAssistantTest(unittest.TestCase):
         self.list_path.write_text(self.text, encoding="utf-8")
         listed = recovery.read_list(self.list_path)
         self.tv(installed=listed + list(ASSISTANT) + [drift.CUSTOM], disabled=[],
+                wifi="cname=android.uid.system:1000",   # so the Wi-Fi guard has no reason to skip setupwraith
                 home=f"{drift.CUSTOM}/.MainActivity",
                 home_activities=[f"{drift.CUSTOM}/.MainActivity", f"{LAUNCHERX}/.MainActivity"])
         result = self.run_script("disable.sh", str(self.list_path))

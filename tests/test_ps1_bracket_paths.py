@@ -32,6 +32,8 @@ argv = sys.argv[1:]
 batch = sys.stdin.read() if "--batch" in argv else None
 with open(os.environ["FAKE_LOG"], "a") as log:
     log.write(json.dumps({"tool": os.path.basename(__file__), "argv": argv, "batch": batch}) + "\n")
+if argv and "resolve-activity" in argv[-1]:
+    print("com.google.android.tvlauncher/.MainActivity")
 '''
 
 
