@@ -129,17 +129,26 @@ public class TileArtworkTest {
 
     @Test public void theFocusedTileDoesNotWait() throws Exception {
         show(20);
+        int before = apps.get(19).loads.get();   // 1 when the loader was faster than this line
         assertNotNull(adapter.artworkAt(19));
-        assertTrue(adapter.ambientColorAt(18) != 0);
+        assertTrue(!adapter.waitsForArt(19));
+        int once = apps.get(19).loads.get();
+        assertTrue(once - before <= 1);
+        assertTrue(adapter.ambientColorAt(19) != 0);
+        assertNotNull(adapter.artworkAt(19));
+        assertEquals("one load for all that one focus asks for", once, apps.get(19).loads.get());
         settle();
-        assertNotNull(adapter.artworkAt(19));
     }
 
     @Test public void aRebuildDropsWhatWasLoadedForTheLastOne() throws Exception {
         show(20);
+        App gone = apps.get(8);
         apps.subList(1, 20).clear();
         reload();
-        settle();
+        for (int i = 0; i < 100 && gone.loads.get() == 0; i++) Thread.sleep(5);   // that row may be loading already
+        Thread.sleep(50);
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(Collections.singleton("com.example.app00/.Main"), adapter.artworkKept());
         assertEquals("com.example.app00", adapter.labelAt(0));
         for (int i = 1; i < adapter.appCount(); i++) assertEquals("", adapter.labelAt(i));
     }
@@ -153,6 +162,22 @@ public class TileArtworkTest {
         for (int i = 0; i < DOCK; i++) assertEquals(1, apps.get(i).loads.get());
         settle();
         assertEquals(20 + 20 - DOCK, loads());
+    }
+
+    /** uniform_tiles: a module card keeps its banner, the same app as an ordinary tile gets its icon. */
+    @Test public void aCardDoesNotGetTheIconItsAppHadAsATile() throws Exception {
+        show(4);
+        settle();
+        assertEquals(1, apps.get(1).loads.get());
+        String pkg = apps.get(1).activityInfo.packageName;
+        Cards.Card card = new Cards.Card(pkg, new android.content.ComponentName(pkg, pkg + ".Main"), "Card", "App", null, 0,
+                "", Cards.State.SHOWN);
+        adapter.reload(Collections.singletonList(card), new ArrayList<>(apps));
+        settle();
+        assertEquals("loaded for the card", 2, apps.get(1).loads.get());
+        reload();
+        settle();
+        assertEquals("and again for the tile", 3, apps.get(1).loads.get());
     }
 
     // ---- Home ------------------------------------------------------------------------------------

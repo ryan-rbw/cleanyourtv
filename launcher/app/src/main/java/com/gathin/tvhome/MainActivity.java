@@ -455,7 +455,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
     /** False for a package with no tile and nothing to open, such as a service Play updates in the background. */
     private boolean concernsTiles(String pkg) {
-        if (pkg == null || adapter == null || adapter.containsPackage(pkg)) return true;
+        if (pkg == null || adapter == null || appLibrary != null || adapter.containsPackage(pkg)) return true;
         PackageManager pm = getPackageManager();
         return pm.getLeanbackLaunchIntentForPackage(pkg) != null || pm.getLaunchIntentForPackage(pkg) != null
                 || AppAdapter.AMAZON_STORE.equals(pkg);
@@ -1337,6 +1337,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
      * ones and cards stay off for this process.
      */
     private void reloadTiles() {
+        handler.removeCallbacks(packagesChanged);   // this rebuild already shows what it was waiting to show
         if (reordering) endReorder();   // an app installed or removed while reordering: keep the order so far
         // Read these before reload(): rebinding can move focus to the first tile and overwrite them.
         final String returnKey = lastFocusedKey;
@@ -2312,7 +2313,6 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
      * name above the dock does not show (every grid tile has its name underneath).
      */
     private void showGlowOnly(int position) {
-        int color = adapter.ambientColorAt(position);
         stopAmbientAnimation();
         hero.animate().cancel();
         ambient.animate().cancel();
@@ -2321,6 +2321,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         heroArt.setAlpha(0f);
         heroShown = false;
         if (!ambientGlow) return;
+        int color = adapter.ambientColorAt(position);
         if (!animations || reducedMotion) {
             setAmbient(color);
             ambient.setAlpha(1f);

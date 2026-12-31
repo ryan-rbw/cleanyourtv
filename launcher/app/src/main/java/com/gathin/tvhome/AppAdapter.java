@@ -20,7 +20,6 @@ import android.graphics.drawable.LayerDrawable;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
 import android.util.Log;
@@ -370,6 +369,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
 
     /** A tile's pictures: the banner, or the icon when there is none, and the glow colour once it was sampled. */
     private static final class Art {
+        /** Which app version, drawn as what: a module card shows its banner where uniform_tiles gives an app its icon. */
         final String source;
         final Drawable banner, icon;
         int ambient;
@@ -413,7 +413,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             if (e.artOf == null) continue;
             String key = e.component.flattenToShortString();
             Art art = artwork.get(key);
-            if (art != null && art.source.equals(source(e.artOf))) {
+            if (art != null && art.source.equals(source(e, e.artOf))) {
                 kept.put(key, art);
                 setArt(e, art);
             } else if (i < 2 * dockSize) {
@@ -435,9 +435,9 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                     loaded.add(app == null ? null : loadArt(e, app));
                 }
                 main.post(() -> {
+                    freeHugeArt();   // also when the pictures came too late to be used
                     if (thisBuild != build) return;
                     for (int i = 0; i < loaded.size(); i++) show(row.get(i), loaded.get(i));
-                    freeHugeArt();
                 });
             });
         }
@@ -447,17 +447,27 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         if (art == null || e.artOf == null) return;   // it took the focus first (needArt)
         artwork.put(e.component.flattenToShortString(), art);
         setArt(e, art);
+        redraw(e);
+    }
+
+    private void redraw(Entry e) {
         int position = items.indexOf(e);
         if (position >= 0) notifyItemChanged(position);
     }
 
     /** The focused tile's glow and backdrop come from its pictures, so it does not wait for them. */
     private void needArt(Entry e) {
-        if (e.artOf != null) {
-            Art art = loadArt(e, e.artOf);
-            main.post(() -> show(e, art));
-            if (e.ambient == 0) e.ambient = sample(art.banner, art.icon);
-        }
+        if (e.artOf == null) return;
+        Art art = loadArt(e, e.artOf);
+        artwork.put(e.component.flattenToShortString(), art);
+        setArt(e, art);
+        main.post(() -> redraw(e));   // not now: the grid may be in the middle of a layout
+        freeHugeArt();
+    }
+
+    /** The tiles whose pictures are kept for the next rebuild. */
+    Set<String> artworkKept() {
+        return artwork.keySet();
     }
 
     /** True while a tile's pictures are still being loaded. */
@@ -472,8 +482,8 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         e.artOf = null;
     }
 
-    private static String source(ResolveInfo ri) {
-        return String.valueOf(ri.activityInfo.applicationInfo.sourceDir);
+    private static String source(Entry e, ResolveInfo ri) {
+        return e.kind + ":" + ri.activityInfo.applicationInfo.sourceDir;
     }
 
     /** Runs on the main thread or on the loader's: reads the tile, changes nothing on it. */
@@ -495,7 +505,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             banner = null;
             icon = pm.getDefaultActivityIcon();
         }
-        return new Art(source(ri), banner, icon);
+        return new Art(source(e, ri), banner, icon);
     }
 
     /** A picture of several MB was replaced by a small one (fitted), and its own pixels are garbage now. */
@@ -508,13 +518,15 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     private void freeHugeArt() {
         if (!hugeArt) return;
         hugeArt = false;
-        Thread free = new Thread(() -> {
-            SystemClock.sleep(3000);
-            Runtime.getRuntime().gc();
-        }, "FreeArtwork");
+        main.removeCallbacks(collect);   // one collection after the last row, not one for each
+        main.postDelayed(collect, 3000);
+    }
+
+    private final Runnable collect = () -> {
+        Thread free = new Thread(() -> Runtime.getRuntime().gc(), "FreeArtwork");
         free.setPriority(Thread.MIN_PRIORITY);
         free.start();
-    }
+    };
 
     /** The largest a banner is ever drawn, against its tile: the focus zoom times the banner's own (see Holder). */
     private static final float BANNER_ZOOM = 1.12f * 1.035f;
@@ -736,6 +748,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         }
         h.card.setOnClickListener(v -> launch(e));
         h.card.setOnLongClickListener(v -> {
+            if (e.kind == Entry.INPUT) return true;   // no app behind it: neither a menu nor an App info page
             if (tileMenu) {
                 int pos = h.getBindingAdapterPosition();
                 if (pos != RecyclerView.NO_POSITION) listener.onTileLongPress(pos, v);
@@ -898,11 +911,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     Drawable artworkAt(int position) {
         if (position < 0 || position >= items.size()) return null;
         Entry e = items.get(position);
-        if (e.artOf != null) {
-            Art art = loadArt(e, e.artOf);
-            main.post(() -> show(e, art));
-            return art.banner != null ? art.banner : art.icon;
-        }
+        needArt(e);
         return e.banner != null ? e.banner : e.icon;
     }
 

@@ -168,6 +168,7 @@ final class AppLibraryDialog {
         int width = catalogWidth;
         int height = dp(280);
         popup = new PopupWindow(panel, width, height, true);
+        panel.getViewTreeObserver().addOnGlobalFocusChangeListener((oldFocus, newFocus) -> activity.onUserInteraction());   // not idle
         popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         popup.setOutsideTouchable(true);
         popup.setAnimationStyle(0);
@@ -524,6 +525,7 @@ final class AppLibraryDialog {
         View menuPanel = activity.getLayoutInflater().inflate(R.layout.popup_inputs, panel, false);
         LinearLayout rows = menuPanel.findViewById(R.id.rows);
         PopupWindow menu = new PopupWindow(menuPanel, dp(220), ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        menuPanel.getViewTreeObserver().addOnGlobalFocusChangeListener((oldFocus, newFocus) -> activity.onUserInteraction());   // not idle
         actionPopup = menu;
         menu.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         menu.setOutsideTouchable(true);
