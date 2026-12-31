@@ -155,6 +155,7 @@ public class ConfigLoadTest {
             {"library_apps", "libraryApps"},
             {"library_excluded_apps", "libraryExcludedApps"},
             {"input_sources", "inputSources"},
+            {"input_tiles", "inputTiles"},
             {"app_keys", "appKeys"},
             {"top_bar_apps", "topBarApps"},
     };

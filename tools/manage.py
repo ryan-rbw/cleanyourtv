@@ -1078,6 +1078,14 @@ def read_value(key, item, text):
                 sys.exit(f"{key} takes {cell}, and this list has an entry the launcher ignores: {problem}. "
                          f"Nothing was written or pushed.")
         return [entry.strip() for entry in parsed or []]
+    if key == "input_tiles":
+        # InputTiles.parse() skips an entry without both halves, and the tile is missing without a word.
+        for entry in parsed:
+            halves = java_trim(entry).rpartition("=") if isinstance(entry, str) else ("", "", "")
+            if not (re.fullmatch(r"[A-Za-z][\w.]*/\S+", java_trim(halves[0])) and java_trim(halves[2])):
+                sys.exit(f"{key} takes {cell}, and {entry!r} is not one: an input id from `dumpsys tv_input` "
+                         f"(package/.Service/HW2), '=', and the name to show. Nothing was written or pushed.")
+        return [java_trim(entry) for entry in parsed]
     if key == "input_sources":
         # InputSources.mapped() reads one entry at a time and answers null for one it cannot match to an input
         # id, or cannot turn into a number: the row falls back to the standard path with no word on the TV.

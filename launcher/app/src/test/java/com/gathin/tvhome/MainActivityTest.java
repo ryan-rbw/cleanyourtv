@@ -91,7 +91,7 @@ public class MainActivityTest {
             json.append(", \"").append(key).append("\": \"").append(junk).append('"');
         }
         for (String key : new String[]{"dock_apps", "hidden_apps", "library_apps", "library_excluded_apps", "input_sources",
-                "app_keys", "top_bar_apps", "launch_actions", "app_labels", "app_banners"}) {
+                "app_keys", "top_bar_apps", "launch_actions", "app_labels", "app_banners", "input_tiles"}) {
             json.append(", \"").append(key).append("\": [\"").append(junk).append("\", \"=\", \"scan:\", \"a=b\", \"/\"]");
         }
         json.append(", \"race_calendar\": [{\"sessions\": [{\"name\": \"RACE\", \"start\": \"")
