@@ -11,6 +11,7 @@ import android.content.pm.PackageManager;
 import android.os.PowerManager;
 import android.os.UserManager;
 import android.provider.Settings;
+import android.util.Log;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -78,8 +79,9 @@ final class GuardKeep {
                         Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, String.join(":", entries));
             }
             Settings.Secure.putInt(context.getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, 1);
-        } catch (RuntimeException ignored) {
+        } catch (RuntimeException e) {
             // The settings are the system's; a refusal leaves the helper as it was.
+            Log.w("TvHome.Guard", "could not turn the home helper on: " + e.getClass().getSimpleName());
         }
     }
 
