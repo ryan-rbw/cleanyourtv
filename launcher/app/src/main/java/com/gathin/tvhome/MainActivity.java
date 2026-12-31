@@ -3785,6 +3785,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         popup.setOnDismissListener(() -> {
             if (openPopup == popup) openPopup = null;
         });
+        // Keys go to the popup's own window, not through onUserInteraction: moving in a menu is not idling.
+        panel.getViewTreeObserver().addOnGlobalFocusChangeListener((oldFocus, newFocus) -> restartIdleClock());
         openPopup = popup;
         return popup;
     }
