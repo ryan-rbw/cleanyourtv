@@ -7,7 +7,7 @@ Voice search, casting, AirPlay, HomeKit and the streaming apps stay. On the TV s
 |---|---|
 | [`debloat.txt`](debloat.txt) | 18 packages to turn off. It names its TV, so `tools/disable.sh` refuses any other. |
 | [`config.json`](config.json) | Launcher settings: Netflix, YouTube, Spotify and Jellyfin in the dock with tiles for the PS5 (HDMI 4) and PS4 (HDMI 2), Sony's Live TV app, the owner's whisky-lounge pictures changing every minute, and after 5 idle minutes a moving clock over the same pictures, darkened, against burn-in. |
-| `wallpapers/` | The owner's twelve AI-generated pictures, 1920x1080, made for this room. |
+| `wallpapers/` | The owner's 24 AI-generated pictures (01-12 whisky lounge, 13-24 country and whisky), 1920x1080, made for this room. |
 
 ## Set up the computer once
 
